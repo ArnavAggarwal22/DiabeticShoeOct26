@@ -32,19 +32,20 @@ def rule_scores(df: pd.DataFrame, weight: float, abs_delta_t: float) -> dict[str
     sigma_p = w * 1.0
 
     z = lambda x, mu, sd: np.maximum(0.0, (x - mu) / sd)  # noqa: E731
-    ewma_p = sum(_ewma_mean(z(df[k].to_numpy(), mu_p[k], sigma_p)) for k in mu_p)
-    ewma_t = _ewma_mean(z(df["temp"].to_numpy(), MU_T, SIGMA_T))
-    ewma_rh = _ewma_mean(z(df["rh"].to_numpy(), MU_RH, SIGMA_RH))
+    zones = df[["toe", "met", "heel", "mid"]].fillna(0.0)  # a missing pressure sensor counts as no load
+    ewma_p = sum(_ewma_mean(z(zones[k].to_numpy(), mu_p[k], sigma_p)) for k in mu_p)
+    ewma_t = _ewma_mean(z(df["temp"].to_numpy(float), MU_T, SIGMA_T))   # NaN if no temperature sensor
+    ewma_rh = _ewma_mean(z(df["rh"].to_numpy(float), MU_RH, SIGMA_RH))  # NaN if no humidity sensor
 
-    mean_p = df[["toe", "met", "heel", "mid"]].mean(axis=1).to_numpy()
-    duty_p = float((mean_p > w * 2.5).mean())
-    duty_rh = float((df["rh"].to_numpy() > 75).mean())
-    z_dt = max(0.0, (abs_delta_t - 1.0) / 1.0)
+    duty_p = float((zones.mean(axis=1).to_numpy() > w * 2.5).mean())
+    duty_rh = float((df["rh"].to_numpy(float) > 75).mean())
+    z_dt = max(0.0, (abs_delta_t - 1.0) / 1.0) if np.isfinite(abs_delta_t) else float("nan")
 
-    prs = min(100.0, ewma_p * 12 + duty_p * 40)
-    trs = min(100.0, z_dt * 40 + ewma_t * 20)
-    mrs = min(100.0, ewma_rh * 25 + duty_rh * 50)
-    tbi = min(100.0, prs * 0.4 + trs * 0.3 + mrs * 0.3)
+    # np.minimum (not min) so a missing temperature/humidity sensor yields NaN, not a fake 100.
+    prs = float(np.minimum(100.0, ewma_p * 12 + duty_p * 40))
+    trs = float(np.minimum(100.0, z_dt * 40 + ewma_t * 20))
+    mrs = float(np.minimum(100.0, ewma_rh * 25 + duty_rh * 50))
+    tbi = float(np.minimum(100.0, prs * 0.4 + trs * 0.3 + mrs * 0.3))
     dfu = 0.4 * prs + 0.3 * trs + 0.2 * mrs + 0.1 * tbi
     return {"PRS": prs, "TRS": trs, "MRS": mrs, "TBI": tbi, "DFU": dfu}
 

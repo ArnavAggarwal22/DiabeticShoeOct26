@@ -9,11 +9,10 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from . import storage
+from . import pattern_model, storage
 from .features import FEATURE_VERSION, HIGH_PRESSURE_KPA, session_features
 from .parsing import parse_sensor_csv
-from .rules import rule_scores
-from .schema import LABEL_SEVERITY, LABELS, OVERALL_STATUS, ZONES
+from .schema import LABEL_SEVERITY, LABELS, ZONES
 
 _lock = threading.Lock()
 _cache: dict[str, dict] = {}
@@ -159,80 +158,110 @@ def _ood_score(x: pd.Series, ref: dict) -> int:
     return n
 
 
-def predict(meta: dict, left_csv: str, right_csv: str) -> dict:
-    art = load_active()
-    if art["feature_version"] != FEATURE_VERSION:
-        raise NoModelError("Active model was trained with an older feature set - retrain it from the admin page.")
-    left, right = parse_sensor_csv(left_csv), parse_sensor_csv(right_csv)
-    feats = session_features(meta, left, right)
-    model, classes, ref = art["model"], art["classes"], art["reference"]
-    abs_dt = feats["abs_delta_t"]
-    weight = meta.get("weight_kg") or 70.0
+def _stat(df: pd.DataFrame, col: str, fn, nd: int = 2):
+    s = df[col].dropna()
+    return None if s.empty else round(float(fn(s)), nd)
 
-    feet = {}
-    flags = []
-    warnings = []
-    for side, log in (("left", left), ("right", right)):
+
+def _foot_summary(log, side_code: str) -> dict:
+    """Display values for one foot: calibrated zone forces, climate, motion and data quality."""
+    df, q = log.df, log.quality
+    steps = df["steps"].dropna()
+    return {
+        "zones": pattern_model.zone_peaks(log, side_code),           # calibrated force per zone
+        "raw": {z: {"mean": _stat(df, z, np.mean, 1), "peak": _stat(df, z, np.max, 1)} for z in ZONES},
+        "pressureUnit": q.get("pressure_unit"),
+        "skinTemp": _stat(df, "skin_temp", np.mean),
+        "shoeTemp": _stat(df, "shoe_temp", np.mean),
+        "irAmbient": _stat(df, "ir_ambient", np.mean),
+        "temp": _stat(df, "temp", np.mean),
+        "humidity": _stat(df, "rh", np.mean, 1),
+        "acceleration": _stat(df, "accel", np.mean),
+        "steps": int(steps.max() - steps.min()) if len(steps) > 1 else None,
+        "readings": q.get("rows"),
+        "durationS": q.get("duration_s"),
+        "sensors": q.get("sensors"),
+        "allZero": all(df[z].fillna(0).eq(0).all() for z in ZONES),
+        "quality": q,
+    }
+
+
+def _risk_estimate(meta: dict, left, right, feats: dict) -> dict | None:
+    """Per-foot DFU risk from the trainable classifier, shown only once it is trained on real labels."""
+    try:
+        art = load_active()
+    except NoModelError:
+        return None
+    reg = art["registry"]
+    if reg["data_source"] == "synthetic-bootstrap" or art["feature_version"] != FEATURE_VERSION:
+        return None
+    model, classes = art["model"], art["classes"]
+    out = {"model": {"version": reg["version"], "algorithm": reg["algorithm"], "dataSource": reg["data_source"],
+                     "trainedOn": reg["n_samples"], "metrics": reg["metrics"]}}
+    for side in ("left", "right"):
         x = pd.DataFrame([feats[side]]).reindex(columns=art["features"]).astype(float)
         proba_c = _proba_full(model, x, classes)[0]
-        proba = {c: 0.0 for c in LABELS}
-        proba.update({c: float(p) for c, p in zip(classes, proba_c)})
-        risk = float(_risk(proba_c[None, :], classes)[0])
-        level = max(proba, key=proba.get)
-        f = feats[side]
-        rules = rule_scores(log.df, weight, abs_dt)
-        feet[side] = {
-            "riskLevel": level.upper(),
-            "dfuScore": int(round(risk)),
-            "probabilities": {k: round(v, 4) for k, v in proba.items()},
-            "confidence": round(max(proba.values()), 4),
-            "drivers": _drivers(model, x, classes, ref, risk),
-            "pressures": {z: int(round(f[f"p_{z}_mean"])) for z in ZONES},
-            "peakPressures": {z: int(round(f[f"p_{z}_p95"])) for z in ZONES},
-            "temp": f"{f['t_mean']:.1f}",
-            "humidity": int(round(f["rh_mean"])),
-            "cadence": _num(f["gait_cycles_per_min"], 1),
-            "scores": {k: f"{rules[k]:.1f}" for k in ("PRS", "TRS", "MRS", "TBI")},
-            "quality": log.quality,
-        }
-        warnings += [f"{side.capitalize()} log: {w}" for w in log.quality.get("warnings", [])]
-        if _ood_score(x.iloc[0], ref) >= 6:
-            warnings.append(f"{side.capitalize()} foot recording is unlike the model's training data - "
-                            "treat this prediction with extra caution.")
-        zone = max(("toe", "met"), key=lambda z: f[f"p_{z}_p95"])
-        if f[f"p_{zone}_p95"] > HIGH_PRESSURE_KPA:
-            flags.append({"code": "HIGH_PEAK_PRESSURE", "side": side, "severity": "moderate",
-                          "message": f"{side.capitalize()} foot: forefoot peak pressure {f[f'p_{zone}_p95']:.0f} kPa at the "
-                                     f"{ZONE_NAMES[zone]} exceeds the 200 kPa in-shoe offloading target."})
-        if f["rh_frac_over_75"] > 0.5:
-            flags.append({"code": "HIGH_HUMIDITY", "side": side, "severity": "low",
-                          "message": f"{side.capitalize()} foot: in-shoe humidity above 75% for "
-                                     f"{f['rh_frac_over_75'] * 100:.0f}% of the recording (maceration risk)."})
+        proba = {c: 0.0 for c in LABELS} | {c: float(p) for c, p in zip(classes, proba_c)}
+        score = float(_risk(proba_c[None, :], classes)[0])
+        out[side] = {"riskLevel": max(proba, key=proba.get).upper(), "score": int(round(score)),
+                     "probabilities": {k: round(v, 4) for k, v in proba.items()},
+                     "drivers": _drivers(model, x, classes, art["reference"], score)}
+    return out
 
-    if abs_dt > 2.2:
+
+def predict(meta: dict, left_csv: str, right_csv: str) -> dict:
+    left, right = parse_sensor_csv(left_csv), parse_sensor_csv(right_csv)
+    try:
+        pattern = pattern_model.analyse(left, right)
+    except pattern_model.PatternModelError as e:
+        raise NoModelError(str(e)) from e
+    feats = session_features(meta, left, right)
+    abs_dt = feats["abs_delta_t"]
+
+    feet = {"left": _foot_summary(left, "L"), "right": _foot_summary(right, "R")}
+    flags, warnings = [], []
+    for side, log in (("left", left), ("right", right)):
+        warnings += [f"{side.capitalize()} log: {w}" for w in log.quality.get("warnings", [])]
+        if feet[side]["allZero"]:
+            flags.append({"code": "NO_LOAD", "side": side, "severity": "high",
+                          "message": f"{side.capitalize()} shoe: every FSR reading is 0, so no foot load was recorded. "
+                                     "The result below is not meaningful - record again while wearing and walking."})
+        f = feats[side]
+        if log.quality.get("pressure_unit") == "kPa":  # legacy firmware reports calibrated kPa
+            zone = max(("toe", "met"), key=lambda z: f[f"p_{z}_p95"])
+            if f[f"p_{zone}_p95"] > HIGH_PRESSURE_KPA:
+                flags.append({"code": "HIGH_PEAK_PRESSURE", "side": side, "severity": "moderate",
+                              "message": f"{side.capitalize()} foot: forefoot peak pressure {f[f'p_{zone}_p95']:.0f} kPa "
+                                         f"at the {ZONE_NAMES[zone]} exceeds the 200 kPa in-shoe offloading target."})
+        rh_frac = f.get("rh_frac_over_75")
+        if rh_frac is not None and math.isfinite(rh_frac) and rh_frac > 0.5:
+            flags.append({"code": "HIGH_HUMIDITY", "side": side, "severity": "low",
+                          "message": f"{side.capitalize()} shoe: in-shoe humidity above 75% for "
+                                     f"{rh_frac * 100:.0f}% of the recording (skin maceration risk)."})
+
+    has_dt = abs_dt is not None and math.isfinite(abs_dt)
+    if has_dt and abs_dt > 2.2:
         warmer = "left" if feats["left"]["t_mean"] > feats["right"]["t_mean"] else "right"
         flags.insert(0, {"code": "DELTA_T", "side": warmer, "severity": "high",
                          "message": f"Left/right temperature difference of {abs_dt:.1f} °C (> 2.2 °C) with the {warmer} "
                                     "foot warmer - an established early sign of inflammation. If it persists on two "
                                     "consecutive days, reduce activity and consult a clinician."})
 
-    worst = max((feet["left"]["riskLevel"].lower(), feet["right"]["riskLevel"].lower()), key=LABELS.index)
-    reg = art["registry"]
+    if pattern["isAnomaly"]:
+        level, status = "anomaly", "Unusual sensor pattern"
+    elif pattern["anomalyIndex"] >= pattern["anomalyThreshold"] - 5:
+        level, status = "borderline", "Borderline sensor pattern"
+    else:
+        level, status = "normal", "Typical sensor pattern"
     return {
-        "overallRisk": worst,
-        "overallStatus": OVERALL_STATUS[worst],
-        "abs_deltaT": f"{abs_dt:.2f}",
+        "overallLevel": level,
+        "overallStatus": status,
+        "abs_deltaT": f"{abs_dt:.2f}" if has_dt else None,
+        "pattern": pattern,
         "left": feet["left"],
         "right": feet["right"],
+        "risk": _risk_estimate(meta, left, right, feats),
         "clinicalFlags": flags,
         "warnings": warnings,
-        "model": {
-            "version": reg["version"],
-            "algorithm": reg["algorithm"],
-            "dataSource": reg["data_source"],
-            "isBootstrap": reg["data_source"] == "synthetic-bootstrap",
-            "trainedOn": reg["n_samples"],
-            "createdAt": reg["created_at"],
-            "metrics": reg["metrics"],
-        },
+        "model": pattern["model"],
     }

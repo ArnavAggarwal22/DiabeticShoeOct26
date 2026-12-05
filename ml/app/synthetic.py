@@ -161,16 +161,93 @@ DEMO_SCENARIOS = {
 }
 
 
-def demo_session(scenario: str, seed: int = 7) -> dict:
-    """Deterministic demo recording (affected foot = left) in firmware CSV format."""
-    spec = DEMO_SCENARIOS[scenario]
+# How far each demo pushes the force excursions above the training sessions' typical values
+# ((side, sensor site) -> multiplier), plus the right shoe's climate readings.
+DEMO_PATTERNS = {
+    "healthy": {"boost": {}, "skin": 31.2, "shoe": 27.4, "rh": 52.0},
+    "moderate": {"boost": {("L", "1stMet"): 1.45, ("L", "GT"): 1.3}, "skin": 32.4, "shoe": 28.6, "rh": 66.0},
+    "critical": {"boost": {("L", "1stMet"): 2.6, ("L", "GT"): 2.4, ("R", "Calc"): 1.9, ("R", "5thMet"): 3.0},
+                 "skin": 34.6, "shoe": 30.1, "rh": 83.0},
+}
+
+
+def _training_like(rng: np.random.Generator, stats: dict, n: int, boost: float) -> np.ndarray:
+    """Series whose mean / std / min / max resemble one sensor's training statistics."""
+    lo, hi = stats["Max"] - stats["Range"], stats["Max"]
+    span = max(hi - lo, 1e-6)
+    p = float(np.clip((stats["Mean"] - lo) / span, 0.03, 0.97))
+    var = min((stats["Std"] / span) ** 2, p * (1 - p) * 0.95)
+    k = p * (1 - p) / var - 1
+    u = rng.beta(p * k, (1 - p) * k, n)
+    u[np.argmin(u)], u[np.argmax(u)] = 0.0, 1.0
+    return lo + span * boost * u
+
+
+def _terminal_log(fsr: dict[int, np.ndarray], extras: dict | None, start_s: float, dt: float = 3.0) -> str:
+    """Render readings in the firmware's serial-terminal format (as saved from the phone app)."""
+    def clock(s: float) -> str:
+        s %= 86400
+        return f"{int(s // 3600):02d}:{int(s % 3600 // 60):02d}:{s % 60:06.3f}"
+
+    n = len(next(iter(fsr.values())))
+    lines = []
+    for i in range(n):
+        t = start_s + i * dt
+        lines += [clock(t), f"{clock(t)} ===== SMART SHOE ====="]
+        if extras:
+            lines += [f"{clock(t + .04)} Shoe Temp: {extras['shoe'][i]:.2f} C",
+                      f"{clock(t + .04)} Humidity: {extras['rh'][i]:.2f} %",
+                      f"{clock(t + .36)} Skin/Object: {extras['skin'][i]:.2f} C",
+                      f"{clock(t + .36)} IR Ambient: {extras['ambient'][i]:.2f} C"]
+        lines.append(f"{clock(t + .36)} --- FSR RAW ADC ---")
+        lines += [f"{clock(t + .37)} FSR {k}: {int(fsr[k][i])}" for k in sorted(fsr)]
+        if extras:
+            ax, ay, az, gx, gy, gz = extras["imu"][i]
+            lines += [f"{clock(t + .5)} --- MOTION ---",
+                      f"{clock(t + .5)} AX: {ax:.2f} AY: {ay:.2f} AZ: {az:.2f}",
+                      f"{clock(t + .5)} GX: {gx:.2f} GY: {gy:.2f} GZ: {gz:.2f}",
+                      f"{clock(t + .5)} Acceleration: {extras['accel'][i]:.2f} g",
+                      f"{clock(t + .5)} Steps Estimate: {int(extras['steps'][i])}"]
+        lines.append(f"{clock(t + .5)} --------------------")
+    return "\n".join(lines) + "\n"
+
+
+def demo_session(scenario: str, seed: int = 7, n: int = 40) -> dict:
+    """Deterministic demo recording in the current firmware's terminal-log format.
+
+    Left shoe: FSR readings only. Right shoe: FSR + temperature, humidity, IR and motion — the same
+    sensor split as the real hardware. Force statistics are drawn around the Southampton-trained
+    model's training sessions ("healthy") or pushed away from them ("moderate", "critical").
+    """
+    from . import pattern_model  # local import: pattern_model is optional for training-only use
+
+    spec, pattern = DEMO_SCENARIOS[scenario], DEMO_PATTERNS[scenario]
+    model = pattern_model.load()
+    cal = model["config"]["force_calibration"]["adc"]
+    site_for_zone = {zone: site for site, zone in model["config"]["force_sensors"].items()}
     rng = np.random.default_rng(seed)
-    meta = dict(spec["meta"])
-    out = {"meta": meta}
-    dfs = {side: _simulate_foot(rng, 600, 10.0, meta["weight_kg"], True, sev, "met", 30.3, 43, meta)
-           for side, sev in (("left", spec["severity"]), ("right", spec["other"]))}
-    # Pin the left/right temperature difference so each demo tells a consistent story.
-    dfs["left"]["temp"] += spec["delta_t"] - (dfs["left"]["temp"].mean() - dfs["right"]["temp"].mean())
-    for side, df in dfs.items():
-        out[f"{side}_csv"] = to_sensor_csv(df)
+    out = {"meta": dict(spec["meta"])}
+    for side, name in (("L", "left"), ("R", "right")):
+        fsr = {}
+        for k, zone in enumerate(config.FSR_ZONES, start=1):
+            site = site_for_zone.get(zone)
+            if site is None:
+                continue
+            stats = {s: model["train_mean"][f"{side}_Force_{site}_{s}"] for s in ("Mean", "Std", "Max", "Range")}
+            newtons = _training_like(rng, stats, n, pattern["boost"].get((side, site), 1.0))
+            fsr[k] = np.clip(np.round((newtons - cal.get("offset", 0.0)) / cal["scale"]), 0, 4095)
+        extras = None
+        if side == "R":
+            walk = np.sin(np.linspace(0, 6 * np.pi, n))
+            extras = {
+                "skin": pattern["skin"] + 0.15 * walk + rng.normal(0, 0.05, n),
+                "shoe": pattern["shoe"] + np.linspace(0, 0.6, n) + rng.normal(0, 0.03, n),
+                "rh": np.clip(pattern["rh"] + np.linspace(0, 3, n) + rng.normal(0, 0.4, n), 0, 100),
+                "ambient": pattern["shoe"] - 0.4 + rng.normal(0, 0.05, n),
+                "imu": np.column_stack([rng.normal(-0.15, 0.2, n), rng.normal(-0.58, 0.2, n), rng.normal(-0.89, 0.15, n),
+                                        rng.normal(1.5, 25, n), rng.normal(-2.4, 25, n), rng.normal(-1.5, 15, n)]),
+                "accel": np.abs(rng.normal(1.07, 0.18, n)),
+                "steps": np.cumsum(rng.integers(2, 4, n)),
+            }
+        out[f"{name}_csv"] = _terminal_log(fsr, extras, start_s=22 * 3600 + 48 * 60 + 45.458)
     return out

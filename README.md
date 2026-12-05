@@ -1,10 +1,11 @@
 # SmartSole — ML-based Diabetic Foot Ulcer risk screening
 
-Smart-insole dashboard (Next.js) backed by a Python machine-learning service. Each insole logs
-four plantar pressure zones (toe, metatarsal heads, midfoot, heel), skin temperature and in-shoe
-humidity. Upload a left and a right recording with the patient profile, and the model predicts
-a **low / moderate / high** DFU risk for each foot. It also lists the main risk drivers and
-evidence-based clinical alerts.
+Smart-insole dashboard (Next.js) backed by a Python machine-learning service. Each insole sends four
+FSR pressure readings (FSR 1-4); the right shoe also sends skin/shoe temperature, humidity and motion.
+Upload the left and right terminal logs from one session and the **Southampton-trained sensor-pattern
+model** (KMeans + Isolation Forest, trained in Google Colab) reports whether the session's pattern is
+typical or unusual compared with its training sessions, which group it resembles, and what stands
+out, plus evidence-based clinical alerts. It is a pattern check, not an ulcer prediction.
 
 ```
 ┌──────────────────────────┐      ┌──────────────────────────────────────────────┐
@@ -37,7 +38,50 @@ npm run dev     # web app on http://localhost:3000
 - Admin: http://localhost:3000/admin. Unlock it with the `ADMIN_TOKEN` from `ml/.env`.
 - Tests: `npm run ml:test`.
 
-## The ML backend
+## Input format (current firmware)
+Save the phone terminal output (Serial Bluetooth Terminal) as `.txt` or `.csv`, one file per foot:
+
+```
+22:48:45.458 ===== SMART SHOE =====
+22:48:45.497 Shoe Temp: 22.30 C          <- right shoe only
+22:48:45.497 Humidity: 63.66 %
+22:48:45.821 Skin/Object: 21.51 C
+22:48:45.821 IR Ambient: 21.47 C
+22:48:45.821 --- FSR RAW ADC ---
+22:48:45.821 FSR 1: 812                  <- FSR 1-4 = toe, metatarsal, heel, midfoot (FSR_ZONES)
+22:48:45.986 --- MOTION ---
+22:48:45.986 AX: -0.15 AY: -0.58 AZ: -0.89
+22:48:45.986 Acceleration: 1.07 g
+22:48:45.986 Steps Estimate: 4
+22:48:45.986 --------------------
+```
+The parser (`ml/app/parsing.py`) reads every `Label: value` pair, so any subset of sensors works. It
+handles quoted CSV cells, the time in its own column, missing timestamps or headers, BOM and CRLF.
+The older `Time,P1_Toe,P2_Met,P3_Heel,P4_Mid,Temp,Hum` table still works. Uploads are gzip-compressed
+in the browser (about 10x smaller), so long recordings stay under Vercel's 4.5 MB request limit.
+
+## Sensor-pattern model (Southampton, Colab)
+`ml/models/southampton.joblib` holds `scaler`, `kmeans` (2 groups), `isolation_forest` and
+`feature_columns` (41 statistics such as `L_Force_Calc_Max` and `R_Temp_1stMet_Mean`). For each session,
+`ml/app/pattern_model.py`:
+- computes Mean / Std / Min / Max / Range per sensor over the whole recording for each foot;
+- fills features a shoe cannot measure with the training average, so they count as neutral and are listed in the result;
+- reports the group (KMeans), Normal or Anomaly (Isolation Forest), an anomaly index from 0 to 100 (limit 50), and the most deviating features.
+
+It loads with a restricted unpickler (scikit-learn / NumPy only), and a test confirms that the server's
+scikit-learn version reproduces the Colab-trained (1.6.1) model exactly.
+
+**Calibration (`ml/models/southampton_config.json`, or `SOUTHAMPTON_CONFIG` on Render as JSON):**
+- `force_sensors` maps the model's sites to shoe zones: Calc to heel, 1stMet to met, 5thMet to mid, GT to toe.
+- `force_calibration.adc.scale` converts raw FSR ADC to force. The default of 0.0244 N per ADC unit is a
+  **placeholder**. Calibrate each FSR with known weights and set the real factor.
+- `temperature.source` is `none` by default because the training temperatures (about 12-18) do not match
+  skin degrees C. Use `skin`, `shoe` or `skin_minus_ambient` with a `scale` and `offset` once the training units are known.
+- Set `calibration_confirmed: true` when done, and the dashboard drops its "not confirmed" notice.
+
+To use a newly trained Colab model, replace `southampton.joblib` (same dict layout) and push.
+
+## The ML backend (trainable risk classifier)
 
 ### Pipeline
 1. **Parsing** (`ml/app/parsing.py`) reads the firmware CSV (`Time,P1_Toe,P2_Met,P3_Heel,P4_Mid,Temp,Hum`).

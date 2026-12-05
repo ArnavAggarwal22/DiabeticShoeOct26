@@ -28,9 +28,17 @@ def _f(x) -> float:
 
 
 def _slope_per_min(t: np.ndarray, y: np.ndarray) -> float:
-    if len(t) < 3 or np.ptp(t) <= 0:
+    ok = np.isfinite(y)
+    if ok.sum() < 3:
+        return float("nan") if not ok.any() else 0.0
+    t, y = t[ok], y[ok]
+    if np.ptp(t) <= 0:
         return 0.0
     return float(np.polyfit(t, y, 1)[0] * 60.0)
+
+
+def _finite(x: np.ndarray) -> np.ndarray:
+    return x[np.isfinite(x)]
 
 
 def _loading_cycles(total: np.ndarray, t: np.ndarray) -> tuple[float, float]:
@@ -56,7 +64,7 @@ def foot_features(df: pd.DataFrame, weight: float) -> dict[str, float]:
 
     means = {}
     for z in ZONES:
-        x = df[z].to_numpy()
+        x = np.nan_to_num(df[z].to_numpy(float), nan=0.0)  # a missing sensor counts as no load
         m = float(x.mean())
         means[z] = m
         feats[f"p_{z}_mean"] = m
@@ -76,27 +84,30 @@ def foot_features(df: pd.DataFrame, weight: float) -> dict[str, float]:
     feats["p_peak_p95_per_kg"] = max(p95s) / w
     feats["p_forefoot_heel_ratio"] = (means["toe"] + means["met"]) / max(means["heel"], 1.0)
     feats["p_total_mean_per_kg"] = total_mean / w
-    feats["p_sustained_frac"] = float((df[ZONES].mean(axis=1) > 2.5 * w).mean())
+    feats["p_sustained_frac"] = float((df[ZONES].fillna(0).mean(axis=1) > 2.5 * w).mean())
     # Pressure-time integral (kPa*s per minute of recording) over the peak zone.
     peak_zone = ZONES[int(np.argmax(p95s))]
-    feats["p_peak_zone_pti_per_min"] = float(np.trapezoid(df[peak_zone].to_numpy(), t) / max(np.ptp(t) / 60, 1e-6)) \
-        if len(t) > 1 else means[peak_zone] * 60
+    feats["p_peak_zone_pti_per_min"] = float(np.trapezoid(df[peak_zone].fillna(0).to_numpy(), t)
+                                             / max(np.ptp(t) / 60, 1e-6)) if len(t) > 1 else means[peak_zone] * 60
 
-    cadence, stance = _loading_cycles(df[ZONES].sum(axis=1).to_numpy(), t)
+    cadence, stance = _loading_cycles(df[ZONES].fillna(0).sum(axis=1).to_numpy(), t)
     feats["gait_cycles_per_min"] = cadence
     feats["gait_stance_frac"] = stance
 
-    temp = df["temp"].to_numpy()
-    feats["t_mean"] = float(temp.mean())
-    feats["t_max"] = float(temp.max())
-    feats["t_std"] = float(temp.std())
-    feats["t_range"] = float(np.ptp(temp))
+    nan = float("nan")
+    temp = df["temp"].to_numpy(float)  # NaN when this shoe has no temperature sensor
+    tf = _finite(temp)
+    feats["t_mean"] = float(tf.mean()) if tf.size else nan
+    feats["t_max"] = float(tf.max()) if tf.size else nan
+    feats["t_std"] = float(tf.std()) if tf.size else nan
+    feats["t_range"] = float(np.ptp(tf)) if tf.size else nan
     feats["t_slope_per_min"] = _slope_per_min(t, temp)
 
-    rh = df["rh"].to_numpy()
-    feats["rh_mean"] = float(rh.mean())
-    feats["rh_max"] = float(rh.max())
-    feats["rh_frac_over_75"] = float((rh > 75).mean())
+    rh = df["rh"].to_numpy(float)
+    rf = _finite(rh)
+    feats["rh_mean"] = float(rf.mean()) if rf.size else nan
+    feats["rh_max"] = float(rf.max()) if rf.size else nan
+    feats["rh_frac_over_75"] = float((rf > 75).mean()) if rf.size else nan
     feats["rh_slope_per_min"] = _slope_per_min(t, rh)
 
     feats["rec_duration_s"] = float(np.ptp(t))
@@ -104,7 +115,10 @@ def foot_features(df: pd.DataFrame, weight: float) -> dict[str, float]:
 
 
 def _resample(df: pd.DataFrame, grid: np.ndarray, col: str) -> np.ndarray:
-    return np.interp(grid, df["t"].to_numpy(), df[col].to_numpy())
+    ok = df[col].notna().to_numpy()
+    if ok.sum() < 2:
+        return np.full(len(grid), np.nan)
+    return np.interp(grid, df["t"].to_numpy()[ok], df[col].to_numpy(float)[ok])
 
 
 def bilateral_features(this: pd.DataFrame, other: pd.DataFrame, f_this: dict, f_other: dict) -> dict[str, float]:
@@ -113,7 +127,9 @@ def bilateral_features(this: pd.DataFrame, other: pd.DataFrame, f_this: dict, f_
     feats["bi_abs_dT_mean"] = abs(feats["bi_dT_mean"])
 
     span = min(np.ptp(this["t"]), np.ptp(other["t"]))
-    if span >= 2:
+    if not math.isfinite(feats["bi_dT_mean"]):  # one shoe has no temperature sensor
+        feats["bi_dT_max_rolling"] = feats["bi_dT_frac_over_2_2"] = float("nan")
+    elif span >= 2:
         grid = np.arange(0, span, 1.0)
         diff = pd.Series(_resample(this, grid, "temp") - _resample(other, grid, "temp"))
         roll = diff.rolling(min(10, len(diff)), min_periods=1).mean()

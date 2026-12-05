@@ -4,21 +4,10 @@ Run from the ml/ folder:  .venv/Scripts/python -m pytest -q
 """
 from __future__ import annotations
 
-import atexit
-import os
-import shutil
-import tempfile
-
 import numpy as np
 import pytest
 
-_tmp = tempfile.mkdtemp(prefix="smartsole-test-")
-atexit.register(shutil.rmtree, _tmp, ignore_errors=True)
-os.environ["SMARTSOLE_DATA_DIR"] = _tmp
-os.environ["ADMIN_TOKEN"] = "test-token"
-os.environ["BOOTSTRAP_PATIENTS"] = "120"
-os.environ["MIN_SAMPLES_PER_CLASS"] = "3"
-
+# Environment (temp data dir, admin token, thresholds) is set in conftest.py.
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import config, jobs, main, starter  # noqa: E402
@@ -105,17 +94,21 @@ def test_starter_bundle_fallbacks(tmp_path, monkeypatch):
 
 
 def test_predict_demo_scenarios_are_ordered(client):
-    scores = {}
+    index, level = {}, {}
     for sc in ("healthy", "moderate", "critical"):
         d = demo_session(sc)
         r = client.post("/predict", json={"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]})
         assert r.status_code == 200, r.text
         body = r.json()
-        assert set(body["left"]["probabilities"]) == {"low", "moderate", "high"}
-        scores[sc] = body["left"]["dfuScore"]
-    assert scores["healthy"] < scores["moderate"] < scores["critical"]
-    assert body["overallStatus"] == "CRITICAL ALERT"
-    assert any(f["code"] == "DELTA_T" for f in body["clinicalFlags"])
+        assert body["pattern"]["is_future_ulcer_prediction"] is False
+        assert body["risk"] is None  # the synthetic starter classifier is never shown
+        index[sc], level[sc] = body["pattern"]["anomalyIndex"], body["overallLevel"]
+    assert index["healthy"] < index["moderate"] < index["critical"]
+    assert level["healthy"] == "normal" and level["critical"] == "anomaly"
+    assert body["overallStatus"] == "Unusual sensor pattern"
+    assert body["abs_deltaT"] is None  # left shoe has no temperature sensor -> no left/right delta
+    assert body["right"]["skinTemp"] > 30 and body["left"]["skinTemp"] is None
+    assert any(f["code"] == "HIGH_HUMIDITY" for f in body["clinicalFlags"])
 
 
 def test_predict_validation(client):
@@ -186,7 +179,8 @@ def test_admin_full_workflow(client):
     # 6. predictions use the new model and are logged; promote one into the dataset
     d = demo_session("moderate")
     pred = client.post("/predict", json={"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]}).json()
-    assert pred["model"]["version"] == rep["version"] and not pred["model"]["isBootstrap"]
+    assert pred["risk"]["model"]["version"] == rep["version"]  # a real-data model is shown alongside the pattern
+    assert pred["risk"]["left"]["riskLevel"] in {"LOW", "MODERATE", "HIGH"}
     pr = client.post(f"/admin/predictions/{pred['predictionId']}/promote", headers=H,
                      json={"patient_id": "PX", "left_label": "moderate", "right_label": "low"})
     assert pr.status_code == 200

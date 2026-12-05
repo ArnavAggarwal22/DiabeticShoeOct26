@@ -25,6 +25,9 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 # which is what the original dashboard assumed (parts[i] * 100).
 PRESSURE_SCALE = float(os.getenv("PRESSURE_SCALE", "100"))
 
+# Physical position of FSR 1..4 on the insole (current firmware prints them as "FSR 1: <adc>").
+FSR_ZONES = [z.strip() for z in os.getenv("FSR_ZONES", "toe,met,heel,mid").split(",") if z.strip()]
+
 # Used when the CSV has no parsable time column.
 DEFAULT_SAMPLING_HZ = float(os.getenv("DEFAULT_SAMPLING_HZ", "10"))
 

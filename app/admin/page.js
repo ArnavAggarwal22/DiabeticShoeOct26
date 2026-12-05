@@ -126,7 +126,7 @@ export default function AdminPage() {
             Use <b>Dataset → Export ML dataset (CSV)</b> to keep a copy of your data. The bundled starter model always comes back automatically.
           </Notice>
         )}
-        {tab === "overview" && <Overview overview={overview} goTo={setTab} />}
+        {tab === "overview" && <Overview overview={overview} goTo={setTab} pattern={schema.pattern_model} />}
         {tab === "add" && <AddData api={api} schema={schema} onSaved={refresh} />}
         {tab === "dataset" && <Dataset api={api} schema={schema} onChange={refresh} />}
         {tab === "train" && <Train api={api} schema={schema} overview={overview} onTrained={refresh} />}
@@ -139,7 +139,7 @@ export default function AdminPage() {
 }
 
 // =============================================================================================
-function Overview({ overview, goTo }) {
+function Overview({ overview, goTo, pattern }) {
   if (!overview) return null;
   const r = overview.readiness;
   const m = overview.active_model;
@@ -200,6 +200,22 @@ function Overview({ overview, goTo }) {
           </div>
         ) : <Notice kind="error">No active model.</Notice>}
       </Card>
+
+      {pattern && !pattern.error && (
+        <Card title="Sensor-pattern model (used by the dashboard)" subtitle={pattern.description} className="lg:col-span-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+            <Stat label="Model" value={<span className="text-base">{pattern.name}</span>} sub={`trained with scikit-learn ${pattern.trainedWithSklearn}, running ${pattern.runningSklearn}`} />
+            <Stat label="Inputs" value={pattern.features.length} sub="statistics per bilateral session" />
+            <Stat label="Anomaly limit" value={pattern.anomalyThreshold} sub="Isolation Forest index (0-100)" />
+            <Stat label="FSR calibration" value={pattern.config.calibration_confirmed ? "Confirmed" : "Placeholder"} tone={pattern.config.calibration_confirmed ? "text-teal-700" : "text-amber-600"}
+              sub={`1 ADC = ${pattern.config.force_calibration.adc.scale} ${pattern.config.force_calibration.unit}; temperature: ${pattern.config.temperature.source}`} />
+          </div>
+          <ul className="text-sm text-slate-700 space-y-1 mb-3">{pattern.clusters.map((c) => <li key={c.cluster}>• {c.summary} <span className="text-slate-400">({c.size} training sessions)</span></li>)}</ul>
+          {!pattern.config.calibration_confirmed && (
+            <Notice kind="warn">Raw FSR values (ADC) are converted to force with a placeholder factor, and temperature is not used, because the training data&apos;s units are unknown here. Edit <code>ml/models/southampton_config.json</code> (or set <code>SOUTHAMPTON_CONFIG</code> on Render) once the sensors are calibrated.</Notice>
+          )}
+        </Card>
+      )}
 
       <Card title="How the pipeline works" className="lg:col-span-3">
         <ol className="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
@@ -692,8 +708,14 @@ function Predictions({ api, schema, onChange }) {
               <div className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <span className="text-xs text-slate-500 w-36">{new Date(p.created_at).toLocaleString()}</span>
                 <span className="text-xs text-slate-600">{p.meta.sex?.[0]}, {p.meta.age}y, {p.meta.weight_kg}kg</span>
-                <span className="text-xs">L <LabelBadge label={p.result.left.riskLevel.toLowerCase()} /> {p.result.left.dfuScore}</span>
-                <span className="text-xs">R <LabelBadge label={p.result.right.riskLevel.toLowerCase()} /> {p.result.right.dfuScore}</span>
+                {p.result.sensorPattern ? (
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-md border ${p.result.sensorPattern === "Anomaly" ? "bg-red-50 text-red-700 border-red-200" : "bg-teal-50 text-teal-700 border-teal-200"}`}>
+                    {p.result.sensorPattern === "Anomaly" ? "Unusual" : "Typical"} pattern · index {Math.round(p.result.anomalyIndex)} · group {p.result.cluster}
+                  </span>
+                ) : null}
+                {["left", "right"].map((side) => p.result[side]?.riskLevel ? (
+                  <span key={side} className="text-xs">{side[0].toUpperCase()} <LabelBadge label={p.result[side].riskLevel.toLowerCase()} /> {p.result[side].score ?? p.result[side].dfuScore}</span>
+                ) : null)}
                 <span className="text-[10px] text-slate-400 font-mono">{p.model_version}</span>
                 <span className="flex-1" />
                 {p.promoted_session_id ? <span className="text-xs font-bold text-teal-700">✓ in dataset ({p.promoted_session_id})</span> : (
@@ -745,14 +767,24 @@ function Guide({ schema, api }) {
       </Card>
 
       <Card title="Sensor log format" actions={<Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log.csv", "sensor_log_example.csv")}>Download example</Button>}>
-        <pre className="bg-slate-900 text-teal-200 text-xs rounded-xl p-4 overflow-x-auto">{`${schema.sensor_header}
-20:45:18.100, 0.95, 1.31, 1.42, 0.41, 30.4, 42.1
-20:45:18.200, 1.02, 1.36, 1.10, 0.44, 30.4, 42.2
-...`}</pre>
+        <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Current firmware (terminal log)</p>
+        <pre className="bg-slate-900 text-teal-200 text-xs rounded-xl p-4 overflow-x-auto">{`22:48:45.458 ===== SMART SHOE =====
+22:48:45.497 Shoe Temp: 22.30 C        (right shoe only)
+22:48:45.497 Humidity: 63.66 %
+22:48:45.821 Skin/Object: 21.51 C
+22:48:45.821 IR Ambient: 21.47 C
+22:48:45.821 --- FSR RAW ADC ---
+22:48:45.821 FSR 1: 812   ... FSR 4: 0
+22:48:45.986 --- MOTION ---
+22:48:45.986 AX: -0.15 AY: -0.58 AZ: -0.89
+22:48:45.986 Acceleration: 1.07 g
+22:48:45.986 Steps Estimate: 4
+22:48:45.986 --------------------`}</pre>
         <ul className="text-xs text-slate-600 mt-3 space-y-1 list-disc pl-5">
-          <li>Pressure columns are multiplied by <b>{schema.pressure_scale}</b> to get kPa (set <code>PRESSURE_SCALE</code> on the ML service if your firmware differs).</li>
-          <li>Temp in °C, humidity in % RH. Delimiter: comma, semicolon, tab or space. Header optional.</li>
-          <li>Time as <code>HH:MM:SS.mmm</code>, seconds or milliseconds. Missing time column → 10 Hz is assumed.</li>
+          <li>Save the phone terminal output as .txt or .csv — one file per foot, same session. Quoted cells, time in its own column, missing timestamps and extra lines are all handled.</li>
+          <li>Every <code>Label: value</code> pair is read; any subset of sensors works (the left shoe currently sends FSR only).</li>
+          <li>FSR 1–4 are read as toe, metatarsal, heel and midfoot (<code>FSR_ZONES</code> on the ML service to change).</li>
+          <li>The older table format (<code>{schema.sensor_header}</code>, pressure × {schema.pressure_scale} = kPa) still works.</li>
         </ul>
       </Card>
 

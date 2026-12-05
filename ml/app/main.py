@@ -33,6 +33,7 @@ from __future__ import annotations
 import io
 import logging
 import secrets
+import zlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -40,10 +41,10 @@ from typing import Any
 import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from . import config, inference, jobs, starter, storage, training
+from . import config, inference, jobs, pattern_model, starter, storage, training
 from .features import FEATURE_VERSION, feature_names, session_features
 from .parsing import SensorParseError, parse_sensor_csv
 from .schema import (CLINICAL_FIELDS, CLINICAL_KEYS, LABEL_GUIDE, LABELS, REQUIRED_KEYS, SENSOR_HEADER)
@@ -80,12 +81,63 @@ async def lifespan(_app: FastAPI):
     storage.init_db()
     if not config.ADMIN_TOKEN:
         log.warning("ADMIN_TOKEN is not set - all /admin endpoints are disabled.")
+    try:
+        pattern_model.load()  # fail loudly in the logs at boot, not on the first request
+    except Exception as e:  # noqa: BLE001
+        log.error("Pattern model could not be loaded: %s", e)
     ensure_model()
     yield
 
 
-app = FastAPI(title="SmartSole DFU ML Service", version="2.0.0", lifespan=lifespan)
+MAX_DECOMPRESSED_BYTES = 200 * 1024 * 1024
+
+
+class GzipRequestMiddleware:
+    """Accept gzip-compressed request bodies (Content-Encoding: gzip).
+
+    The browser compresses uploads because raw terminal logs easily exceed Vercel's 4.5 MB request
+    limit; text logs shrink 10-20x. Decompression is capped to guard against zip bombs.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or dict(scope["headers"]).get(b"content-encoding", b"").lower() != b"gzip":
+            return await self.app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+        try:
+            inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            data = inflater.decompress(body, MAX_DECOMPRESSED_BYTES)
+            if inflater.unconsumed_tail:
+                raise OverflowError
+        except OverflowError:
+            return await JSONResponse({"detail": "Upload is too large after decompression (limit 200 MB)."},
+                                      status_code=413)(scope, receive, send)
+        except zlib.error:
+            return await JSONResponse({"detail": "Request body is not valid gzip data."},
+                                      status_code=400)(scope, receive, send)
+        headers = [(k, v) for k, v in scope["headers"] if k not in (b"content-encoding", b"content-length")]
+        scope = {**scope, "headers": headers + [(b"content-length", str(len(data)).encode())]}
+        delivered = False
+
+        async def replay():
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": data, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+app = FastAPI(title="SmartSole DFU ML Service", version="2.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(GzipRequestMiddleware)
 
 
 # --- helpers -------------------------------------------------------------------------------
@@ -186,7 +238,14 @@ def root():
 def health():
     m = storage.active_model()
     job = jobs.status()
+    try:
+        pm = pattern_model.load()
+        pattern = {"name": pm["config"].get("name"), "features": len(pm["feature_columns"]),
+                   "calibration_confirmed": bool(pm["config"].get("calibration_confirmed"))}
+    except Exception as e:  # noqa: BLE001
+        pattern = {"error": str(e)}
     return {"status": "ok",
+            "pattern_model": pattern,
             "training": job.get("status") == "running" and job.get("kind") or None,
             "model": None if m is None else
             {"version": m["version"], "algorithm": m["algorithm"], "data_source": m["data_source"],
@@ -206,12 +265,16 @@ def predict(req: PredictRequest):
                                             "model (about 2 minutes). Please try again shortly.") from e
         raise HTTPException(503, detail=str(e)) from e
     if config.LOG_PREDICTIONS:
-        log_result = {k: result[k] for k in ("overallRisk", "overallStatus", "abs_deltaT")}
-        log_result["left"] = {k: result["left"][k] for k in ("riskLevel", "dfuScore", "probabilities")}
-        log_result["right"] = {k: result["right"][k] for k in ("riskLevel", "dfuScore", "probabilities")}
-        result["predictionId"] = storage.log_prediction(model_version=result["model"]["version"], meta=meta,
-                                                        left_csv=req.left_csv, right_csv=req.right_csv,
-                                                        result=log_result)
+        pat = result["pattern"]
+        log_result = {"overallLevel": result["overallLevel"], "overallStatus": result["overallStatus"],
+                      "sensorPattern": pat["sensorPattern"], "anomalyIndex": pat["anomalyIndex"],
+                      "cluster": pat["cluster"], "abs_deltaT": result["abs_deltaT"]}
+        if result["risk"]:
+            for side in ("left", "right"):
+                log_result[side] = {k: result["risk"][side][k] for k in ("riskLevel", "score")}
+        version = result["risk"]["model"]["version"] if result["risk"] else "southampton-pattern"
+        result["predictionId"] = storage.log_prediction(model_version=version, meta=meta, left_csv=req.left_csv,
+                                                        right_csv=req.right_csv, result=log_result)
     return result
 
 
@@ -224,6 +287,13 @@ def demo(scenario: str):
 
 # --- admin: schema / overview --------------------------------------------------------------
 
+def _pattern_info() -> dict | None:
+    try:
+        return pattern_model.info()
+    except Exception as e:  # noqa: BLE001
+        return {"error": str(e)}
+
+
 @app.get("/admin/schema", dependencies=[Depends(require_admin)])
 def admin_schema():
     return {
@@ -234,6 +304,7 @@ def admin_schema():
         "pressure_scale": config.PRESSURE_SCALE,
         "feature_version": FEATURE_VERSION,
         "features": [{"name": f, "label": inference.feature_label(f)} for f in feature_names()],
+        "pattern_model": _pattern_info(),
         "algorithms": training.ALGORITHMS,
         "minimums": {"per_class": config.MIN_SAMPLES_PER_CLASS, "patients": config.MIN_PATIENTS,
                      "recommended": config.RECOMMENDED_SAMPLES},

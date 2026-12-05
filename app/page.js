@@ -6,20 +6,30 @@ import Link from "next/link";
 // ---------------------------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------------------------
-// Colour by peak (95th pct) in-shoe pressure. 200 kPa is the IWGDF offloading target.
-const PEAK_CRITICAL_KPA = 600;
-const getPressureColor = (peakKpa) => {
-  if (peakKpa < 200) return "#2dd4bf"; // teal
-  if (peakKpa < 300) return "#60a5fa"; // blue
-  if (peakKpa < 450) return "#fbbf24"; // amber
-  return "#f87171"; // red
+// Zone colour = how that zone's peak force compares with the pattern model's training sessions
+// (z-score of the session peak): teal typical, blue slightly high, amber high, red far above.
+const zoneColor = (z) => {
+  if (z === null || z === undefined) return "#cbd5e1"; // sensor not recorded
+  if (z < 1) return "#2dd4bf";
+  if (z < 2) return "#60a5fa";
+  if (z < 3) return "#fbbf24";
+  return "#f87171";
+};
+
+const LEVEL_STYLE = {
+  normal: { text: "text-teal-700", ring: "#14b8a6", chip: "bg-teal-50 border-teal-200 text-teal-800", label: "Typical" },
+  borderline: { text: "text-amber-600", ring: "#f59e0b", chip: "bg-amber-50 border-amber-200 text-amber-800", label: "Borderline" },
+  anomaly: { text: "text-red-600", ring: "#ef4444", chip: "bg-red-50 border-red-200 text-red-800", label: "Unusual" },
 };
 
 const RISK_STYLE = {
-  LOW: { text: "text-teal-700", bg: "bg-teal-500", soft: "bg-teal-50 border-teal-200", ring: "#14b8a6", label: "Low risk" },
-  MODERATE: { text: "text-amber-700", bg: "bg-amber-500", soft: "bg-amber-50 border-amber-200", ring: "#f59e0b", label: "Moderate risk" },
-  HIGH: { text: "text-red-700", bg: "bg-red-500", soft: "bg-red-50 border-red-200", ring: "#ef4444", label: "High risk" },
+  LOW: { bg: "bg-teal-500", label: "Low risk" },
+  MODERATE: { bg: "bg-amber-500", label: "Moderate risk" },
+  HIGH: { bg: "bg-red-500", label: "High risk" },
 };
+
+const fmt = (v, digits = 1, unit = "") =>
+  v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : `${Number(v).toFixed(digits)}${unit}`;
 
 const BOOL_FEATURES = new Set(["pt_neuropathy", "pt_pad", "pt_deformity", "pt_prior_ulcer", "pt_prior_amputation"]);
 const formatDriver = (d) => {
@@ -37,6 +47,15 @@ const CLINICAL_TOGGLES = [
   ["prior_ulcer", "Previous ulcer"],
   ["prior_amputation", "Previous amputation"],
 ];
+
+// gzip the JSON upload in the browser: terminal logs are verbose text and shrink 10-20x, which keeps
+// long recordings under Vercel's 4.5 MB request limit. Falls back to plain JSON on old browsers.
+const encodeUpload = async (payload) => {
+  const json = JSON.stringify(payload);
+  if (typeof CompressionStream === "undefined") return { body: json, gzipped: false };
+  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"));
+  return { body: await new Response(stream).blob(), gzipped: true };
+};
 
 const readFile = (file) =>
   new Promise((resolve, reject) => {
@@ -77,43 +96,47 @@ const InfoTooltip = ({ title, desc, optimal, danger }) => {
   );
 };
 
-const FootMapZones = ({ pressures, isLeft }) => {
-  const p = pressures || { heel: 100, toe: 100, met: 100, mid: 50 };
-  const renderZone = (cx, cy, r, value) => {
-    const isCritical = value >= PEAK_CRITICAL_KPA;
+const FootMapZones = ({ zones, isLeft }) => {
+  const renderZone = (cx, cy, r, zone) => {
+    const z = zone?.z ?? null;
     return (
       <g>
-        {isCritical && <circle cx={cx} cy={cy} r={r * 1.5} fill="#f87171" className="opacity-50 animate-ping blur-md origin-center" />}
-        <circle cx={cx} cy={cy} r={r} fill={getPressureColor(value)} className="opacity-90 blur-[3px] transition-colors duration-1000" />
+        {z !== null && z >= 3 && <circle cx={cx} cy={cy} r={r * 1.5} fill="#f87171" className="opacity-50 animate-ping blur-md origin-center" />}
+        <circle cx={cx} cy={cy} r={r} fill={zoneColor(z)} className="opacity-90 blur-[3px] transition-colors duration-1000" />
       </g>
     );
   };
   return (
     <svg viewBox="0 0 100 240" className={`w-full h-full max-h-72 mx-auto drop-shadow-2xl transition-transform duration-700 hover:scale-105 ${isLeft ? "scale-x-[-1]" : ""}`}>
       <path d="M30,10 C10,30 0,70 10,110 C15,140 20,180 20,200 C20,220 35,235 50,235 C65,235 80,220 80,200 C80,180 85,140 90,110 C100,70 90,30 70,10 C60,0 40,0 30,10 Z" fill="rgba(255,255,255,0.6)" stroke="rgba(255,255,255,0.9)" strokeWidth="3" />
-      {renderZone(35, 40, 18, p.toe)}
-      {renderZone(35, 90, 16, p.met)}
-      {renderZone(50, 145, 14, p.mid)}
-      {renderZone(50, 200, 20, p.heel)}
+      {renderZone(35, 40, 18, zones?.toe)}
+      {renderZone(35, 88, 15, zones?.met)}
+      {/* the pattern model's 4th sensor is the 5th metatarsal head (outer forefoot), else midfoot */}
+      {zones?.mid?.site?.startsWith("5th") ? renderZone(68, 96, 13, zones?.mid) : renderZone(50, 145, 14, zones?.mid)}
+      {renderZone(50, 200, 20, zones?.heel)}
     </svg>
   );
 };
 
-const RiskGauge = ({ score, level }) => {
+// Isolation Forest anomaly index (0-100). Above the threshold marker the session is "unusual".
+const AnomalyGauge = ({ index, threshold, level }) => {
   const r = 52;
   const c = 2 * Math.PI * r;
-  const pct = Math.max(0, Math.min(100, score)) / 100;
-  const color = (RISK_STYLE[level] || RISK_STYLE.LOW).ring;
+  const pct = Math.max(0, Math.min(100, index)) / 100;
+  const color = (LEVEL_STYLE[level] || LEVEL_STYLE.normal).ring;
+  const a = (threshold / 100) * 2 * Math.PI;
   return (
-    <div className="relative w-32 h-32 shrink-0">
+    <div className="relative w-36 h-36 shrink-0">
       <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
         <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(148,163,184,0.25)" strokeWidth="11" />
         <circle cx="60" cy="60" r={r} fill="none" stroke={color} strokeWidth="11" strokeLinecap="round"
           strokeDasharray={c} strokeDashoffset={c * (1 - pct)} style={{ transition: "stroke-dashoffset 1.2s cubic-bezier(.16,1,.3,1)" }} />
+        <line x1={60 + (r - 9) * Math.cos(a)} y1={60 + (r - 9) * Math.sin(a)} x2={60 + (r + 9) * Math.cos(a)} y2={60 + (r + 9) * Math.sin(a)}
+          stroke="#0f172a" strokeWidth="3" strokeLinecap="round" />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-4xl font-black text-slate-900 leading-none">{score}</span>
-        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">/ 100</span>
+        <span className="text-4xl font-black text-slate-900 leading-none">{Math.round(index)}</span>
+        <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mt-1">limit {Math.round(threshold)}</span>
       </div>
     </div>
   );
@@ -177,7 +200,7 @@ const AnimatedHeroVisual = () => (
       <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center text-xl shadow-inner">🧠</div>
       <div>
         <p className="text-[10px] uppercase tracking-widest text-slate-500 font-bold">Predictive Model</p>
-        <p className="text-sm font-black text-slate-800">ML Risk Engine · Gradient-Boosted</p>
+        <p className="text-sm font-black text-slate-800">Pattern Model · KMeans + Isolation Forest</p>
       </div>
     </div>
   </div>
@@ -202,96 +225,104 @@ const UploadTile = ({ side, name, info, onFile }) => {
   );
 };
 
-const FootCard = ({ title, side, data, isLeft }) => {
-  const style = RISK_STYLE[data.riskLevel] || RISK_STYLE.LOW;
+const FootCard = ({ title, data, risk, isLeft, forceUnit }) => {
+  const s = data.sensors || {};
+  const rawUnit = data.pressureUnit === "adc" ? "ADC" : data.pressureUnit;
+  const tiles = [
+    data.skinTemp != null && ["Skin temp", fmt(data.skinTemp, 1, "°C"), "text-orange-500", "Skin / object temperature from the IR sensor."],
+    data.shoeTemp != null && ["Shoe temp", fmt(data.shoeTemp, 1, "°C"), "text-amber-600", "Temperature inside the shoe."],
+    data.skinTemp == null && data.shoeTemp == null && data.temp != null && ["Temperature", fmt(data.temp, 1, "°C"), "text-orange-500", "Mean temperature."],
+    data.humidity != null && ["Humidity", fmt(data.humidity, 0, "%"), "text-teal-600", "In-shoe humidity. Prolonged values above 75% soften the skin."],
+    data.steps != null && ["Steps", data.steps, "text-slate-700", "Steps counted by the shoe during the recording."],
+    data.acceleration != null && ["Accel.", fmt(data.acceleration, 2, " g"), "text-blue-600", "Mean acceleration magnitude."],
+  ].filter(Boolean);
   return (
     <div className="lg:col-span-6 glass-card rounded-[3rem] p-7 md:p-8 flex flex-col relative shadow-xl break-inside-avoid">
-      <div className="w-full flex justify-between items-center mb-6 border-b border-slate-300/40 pb-4">
-        <h3 className="text-2xl font-black text-slate-900 tracking-tight">{title}</h3>
-        <span className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest shadow-sm ${data.riskLevel === "HIGH" ? "bg-red-500 text-white animate-pulse" : data.riskLevel === "MODERATE" ? "bg-amber-400 text-slate-900" : "bg-white text-slate-700 border border-slate-200"}`}>
-          {style.label}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-5 lg:grid-cols-1 xl:grid-cols-5 gap-6 items-center mb-6">
-        <div className="sm:col-span-2 lg:col-span-1 xl:col-span-2 h-64"><FootMapZones pressures={data.peakPressures || data.pressures} isLeft={isLeft} /></div>
-        <div className="sm:col-span-3 lg:col-span-1 xl:col-span-3 space-y-5">
-          <div className="flex items-center gap-5">
-            <RiskGauge score={data.dfuScore} level={data.riskLevel} />
-            <div className="min-w-0">
-              <div className="flex items-center"><p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">ML Risk Score</p>
-                <InfoTooltip title="ML Risk Score" desc="Probability-weighted risk (0 = certainly low, 100 = certainly high) from the trained model, using pressure, temperature, humidity, left/right asymmetry and clinical history." optimal="0 - 30" danger="> 60" />
-              </div>
-              <p className="text-xs text-slate-500 font-semibold mt-1">Model confidence {Math.round(data.confidence * 100)}%</p>
-            </div>
-          </div>
-          <ProbabilityBars probabilities={data.probabilities} />
+      <div className="w-full flex flex-wrap gap-3 justify-between items-center mb-6 border-b border-slate-300/40 pb-4">
+        <div>
+          <h3 className="text-2xl font-black text-slate-900 tracking-tight">{title}</h3>
+          <p className="text-xs font-semibold text-slate-500">{data.readings} readings · {Math.round(data.durationS || 0)} s recorded</p>
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-        <div className="glass-input p-4 rounded-2xl">
-          <div className="flex items-center"><p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Skin Temp</p><InfoTooltip title="Local Skin Temp" desc="Mean plantar temperature over the recording." optimal="27 - 34 °C" danger="> 35 °C or > 2.2 °C warmer than other foot" /></div>
-          <p className="text-2xl font-black text-orange-500">{data.temp}°</p>
-        </div>
-        <div className="glass-input p-4 rounded-2xl">
-          <div className="flex items-center"><p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Humidity</p><InfoTooltip title="In-shoe Humidity" desc="Prolonged moisture softens skin (maceration) and raises ulcer risk." optimal="< 60 %" danger="> 75 %" /></div>
-          <p className="text-2xl font-black text-teal-600">{data.humidity}%</p>
-        </div>
-        <div className="glass-input p-4 rounded-2xl">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Peak kPa</p>
-          <p className="text-2xl font-black text-blue-600">{Math.max(...Object.values(data.peakPressures || data.pressures))}</p>
-        </div>
-        <div className="glass-input p-4 rounded-2xl">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Cadence</p>
-          <p className="text-2xl font-black text-slate-700">{data.cadence ? Math.round(data.cadence) : "—"}<span className="text-xs text-slate-500 font-bold"> /min</span></p>
-        </div>
-      </div>
-
-      <div className="glass-input p-4 rounded-2xl mb-5">
-        <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3">Zone pressure · mean / peak (kPa)</p>
-        <div className="grid grid-cols-4 gap-2 text-center">
-          {["toe", "met", "mid", "heel"].map((z) => (
-            <div key={z}>
-              <div className="w-3 h-3 rounded-full mx-auto mb-1" style={{ background: getPressureColor(data.peakPressures?.[z] ?? data.pressures[z]) }} />
-              <p className="text-[10px] font-bold text-slate-500 uppercase">{ZONE_LABEL[z]}</p>
-              <p className="text-sm font-black text-slate-800">{data.pressures[z]}<span className="text-slate-400 font-bold"> / {data.peakPressures?.[z] ?? "—"}</span></p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="glass-input p-5 rounded-2xl mb-5">
-        <div className="flex items-center mb-3"><p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Why this score</p>
-          <InfoTooltip title="Top risk drivers" desc="Features that push this foot's risk up the most: how much the score would drop if that single measurement looked like a typical low-risk foot in the training data." />
-        </div>
-        {data.drivers?.length ? (
-          <ul className="space-y-2.5">
-            {data.drivers.map((d) => (
-              <li key={d.feature} className="flex items-center gap-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-slate-800 truncate">{d.label}</p>
-                  <p className="text-[11px] text-slate-500 font-medium">{formatDriver(d)}</p>
-                </div>
-                <div className="w-24 h-2 bg-slate-200/70 rounded-full overflow-hidden"><div className={`h-full ${style.bg}`} style={{ width: `${Math.min(100, d.impact * 2)}%` }} /></div>
-                <span className="text-xs font-black text-slate-700 w-12 text-right">+{d.impact}</span>
-              </li>
-            ))}
-          </ul>
+        {risk ? (
+          <span className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest shadow-sm text-white ${(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).bg}`}>
+            {(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).label} · {risk.score}
+          </span>
         ) : (
-          <p className="text-sm text-slate-500 font-medium">No individual measurement is pushing risk up — readings look typical of low-risk feet.</p>
+          <div className="flex flex-wrap gap-1.5 justify-end">
+            {[["FSR", s.pressure?.length], ["Temp", s.temperature], ["Humidity", s.humidity], ["Motion", s.motion]].map(([l, on]) => (
+              <span key={l} className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${on ? "bg-white text-slate-700 border-slate-200" : "bg-slate-100/60 text-slate-400 border-transparent line-through"}`}>{l}</span>
+            ))}
+          </div>
         )}
       </div>
 
-      <div className="grid grid-cols-4 gap-2 text-center">
-        {[["PRS", "Pressure", "text-blue-600"], ["TRS", "Thermal", "text-orange-500"], ["MRS", "Moisture", "text-teal-600"], ["TBI", "Tissue", "text-purple-600"]].map(([k, l, c]) => (
-          <div key={k} className="glass-input rounded-xl py-2">
-            <p className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">{l} idx</p>
-            <p className={`text-lg font-black ${c}`}>{data.scores[k]}</p>
+      {data.allZero && (
+        <div className="mb-5 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
+          Every FSR reading on this shoe is 0: no foot load was recorded. Record again while wearing the shoe and walking.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-5 lg:grid-cols-1 xl:grid-cols-5 gap-6 items-center mb-6">
+        <div className="sm:col-span-2 lg:col-span-1 xl:col-span-2 h-64"><FootMapZones zones={data.zones} isLeft={isLeft} /></div>
+        <div className="sm:col-span-3 lg:col-span-1 xl:col-span-3">
+          <div className="flex items-center mb-2">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Force by zone ({forceUnit})</p>
+            <InfoTooltip title="Force by zone" desc={`Calibrated from the raw FSR values. Colour shows how the peak compares with the model's training sessions (standard deviations above their average). Raw values are in ${rawUnit}.`} optimal="within 1 SD (teal)" danger="3+ SD above (red)" />
           </div>
-        ))}
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-slate-500 text-left">
+                <th className="py-1 font-bold">Zone</th><th className="py-1 font-bold text-right">Avg</th><th className="py-1 font-bold text-right">Peak</th><th className="py-1 font-bold text-right">Raw peak</th><th className="py-1 font-bold text-right">vs train</th>
+              </tr>
+            </thead>
+            <tbody>
+              {["toe", "met", "mid", "heel"].map((z) => {
+                const zone = data.zones?.[z];
+                return (
+                  <tr key={z} className="border-t border-slate-200/60">
+                    <td className="py-1.5 font-bold text-slate-800 capitalize">
+                      <span className="inline-block w-2.5 h-2.5 rounded-full mr-2 align-middle" style={{ background: zoneColor(zone?.z ?? null) }} />
+                      {zone?.site || ZONE_LABEL[z]}
+                    </td>
+                    <td className="py-1.5 text-right font-semibold text-slate-700">{fmt(zone?.average)}</td>
+                    <td className="py-1.5 text-right font-black text-slate-900">{fmt(zone?.peak)}</td>
+                    <td className="py-1.5 text-right text-slate-500">{fmt(data.raw?.[z]?.peak, 0)}</td>
+                    <td className="py-1.5 text-right font-bold text-slate-700">{zone?.z == null ? "—" : `${zone.z > 0 ? "+" : ""}${zone.z.toFixed(1)}σ`}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
-      <p className="text-[10px] text-slate-400 font-semibold mt-2 text-center">Rule-based indices are model inputs, shown for reference ({side}).</p>
+
+      {tiles.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {tiles.map(([label, value, color, desc]) => (
+            <div key={label} className="glass-input p-4 rounded-2xl">
+              <div className="flex items-center"><p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{label}</p><InfoTooltip title={label} desc={desc} /></div>
+              <p className={`text-2xl font-black ${color}`}>{value}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-sm text-slate-500 font-semibold glass-input rounded-2xl p-4">This shoe sent pressure (FSR) readings only — no temperature, humidity or motion sensors.</p>
+      )}
+
+      {risk?.drivers?.length > 0 && (
+        <div className="glass-input p-5 rounded-2xl mt-5">
+          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3">Risk drivers (your trained model)</p>
+          <ProbabilityBars probabilities={risk.probabilities} />
+          <ul className="space-y-2 mt-4">
+            {risk.drivers.map((d) => (
+              <li key={d.feature} className="flex justify-between gap-3 text-sm">
+                <span className="font-bold text-slate-800 truncate">{d.label}<span className="block text-[11px] text-slate-500 font-medium">{formatDriver(d)}</span></span>
+                <span className="font-black text-slate-700">+{d.impact}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 };
@@ -327,8 +358,11 @@ export default function Home() {
   }, []);
 
   const describe = (text) => {
+    const size = text.length > 1048576 ? `${(text.length / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(text.length / 1024))} KB`;
+    const readings = (text.match(/SMART\s*SHOE/gi) || []).length;  // one header per terminal-log reading
+    if (readings) return `${readings} readings · ${size}`;
     const rows = text.trim().split(/\r?\n/).filter(Boolean).length - 1;
-    return `${Math.max(rows, 0)} samples`;
+    return `${Math.max(rows, 0)} rows · ${size}`;
   };
 
   const handleFile = (setter) => async (file) => {
@@ -367,23 +401,35 @@ export default function Home() {
     setProgress(0);
     setScanMessage("Synchronizing Telemetry Arrays...");
     setStep(2);
-    requestRef.current = fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ age, gender, weight, clinical, leftCsvData: left.csv, rightCsvData: right.csv }),
-    }).then(async (res) => {
-      const data = await res.json().catch(() => ({ error: "Invalid server response" }));
+    const meta = { age, sex: gender, weight_kg: weight };
+    for (const [k, v] of Object.entries(clinical)) if (v !== undefined && v !== "") meta[k] = v;
+    requestRef.current = (async () => {
+      const { body, gzipped } = await encodeUpload({ meta, left_csv: left.csv, right_csv: right.csv });
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(gzipped ? { "Content-Encoding": "gzip" } : {}) },
+        body,
+      });
+      const text = await res.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        if (res.status === 413) return { error: "The recordings are too large to upload, even compressed. Upload a shorter session (a few minutes per foot)." };
+        if (res.status === 504) return { error: "The analysis service took too long to respond (it may be waking up). Please try again in a minute." };
+        return { error: `The server returned an unexpected response (HTTP ${res.status}). Please try again.` };
+      }
       return res.ok ? data : { error: data.error || `Request failed (${res.status})` };
-    }).catch(() => ({ error: "Network error — is the app server running?" }));
+    })().catch(() => ({ error: "Network error — check your connection and try again." }));
   };
 
   useEffect(() => {
     if (step !== 2) return;
     const messages = [
-      [20, "Extracting gait & plantar-pressure features..."],
-      [45, "Computing bilateral thermal asymmetry (ΔT)..."],
-      [70, "Running ML risk model..."],
-      [88, "Explaining risk drivers..."],
+      [20, "Reading FSR, temperature & motion logs..."],
+      [45, "Summarising the session (41 sensor statistics)..."],
+      [70, "Running the pattern model (KMeans + Isolation Forest)..."],
+      [88, "Comparing with the training sessions..."],
     ];
     const interval = setInterval(() => {
       setProgress((old) => {
@@ -408,7 +454,8 @@ export default function Home() {
     setResult(null);
   };
 
-  const overallStyle = result ? RISK_STYLE[(result.overallRisk || "low").toUpperCase()] : RISK_STYLE.LOW;
+  const overallStyle = LEVEL_STYLE[result?.overallLevel] || LEVEL_STYLE.normal;
+  const pattern = result?.pattern;
 
   return (
     <>
@@ -439,10 +486,10 @@ export default function Home() {
                 Smart<span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-500 to-blue-500">Sole</span><br />System.
               </h1>
               <p className="text-slate-600 text-xl font-medium max-w-md leading-relaxed border-l-4 border-teal-400 pl-4">
-                Bilateral smart-insole telemetry and a machine-learning risk model for early Diabetic Foot Ulcer detection.
+                Bilateral smart-insole telemetry analysed by a Southampton-trained machine-learning model that flags unusual foot-loading patterns for early Diabetic Foot Ulcer screening.
               </p>
               <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-600">
-                {["4-zone plantar pressure", "Thermal asymmetry ΔT", "In-shoe humidity", "Explainable ML"].map((t) => (
+                {["4 FSR zones per foot", "Temperature & humidity", "Motion & steps", "Anomaly detection"].map((t) => (
                   <span key={t} className="glass-card px-3 py-1.5 rounded-full">{t}</span>
                 ))}
               </div>
@@ -470,7 +517,7 @@ export default function Home() {
             <div className="col-span-1 border-r-0 lg:border-r border-slate-300/30 pr-0 lg:pr-8 flex flex-col justify-between gap-6">
               <div>
                 <h2 className="text-3xl font-black text-slate-900 tracking-tight mb-2">Patient Profile</h2>
-                <p className="text-slate-600 text-sm font-medium mb-8">Demographics and clinical history personalise the model&apos;s risk estimate.</p>
+                <p className="text-slate-600 text-sm font-medium mb-8">Patient details are saved with the session. The pattern model analyses the two shoe logs.</p>
                 <div className="glass-input p-5 rounded-2xl mb-6 text-center">
                   <p className="text-[10px] uppercase font-bold tracking-widest text-slate-500 mb-1">Generated Session ID</p>
                   <p className="text-2xl font-mono font-black text-teal-600">{sessionID}</p>
@@ -478,7 +525,7 @@ export default function Home() {
                 <div className="rounded-2xl bg-slate-900 text-white p-5 shadow-xl">
                   <p className="text-[10px] uppercase font-bold tracking-widest text-slate-400 mb-3">Try a demo recording</p>
                   <div className="grid grid-cols-3 gap-2">
-                    {[["healthy", "Healthy", "bg-teal-500"], ["moderate", "At risk", "bg-amber-500"], ["critical", "Critical", "bg-red-500"]].map(([k, l, c]) => (
+                    {[["healthy", "Typical", "bg-teal-500"], ["moderate", "Borderline", "bg-amber-500"], ["critical", "Unusual", "bg-red-500"]].map(([k, l, c]) => (
                       <button key={k} type="button" onClick={() => loadDemo(k)} disabled={!!demoLoading}
                         className="px-2 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold transition-all flex items-center justify-center gap-1.5 disabled:opacity-50">
                         <span className={`w-2 h-2 rounded-full ${c}`} />{demoLoading === k ? "…" : l}
@@ -530,7 +577,7 @@ export default function Home() {
                   <UploadTile side="L" name={left.name} info={left.info} onFile={handleFile(setLeft)} />
                   <UploadTile side="R" name={right.name} info={right.info} onFile={handleFile(setRight)} />
                 </div>
-                <p className="text-[11px] text-slate-500 font-medium mt-2 ml-2">Format: <code className="font-mono">Time, P1_Toe, P2_Met, P3_Heel, P4_Mid, Temp, Hum</code> — one file per foot, recorded in the same session.</p>
+                <p className="text-[11px] text-slate-500 font-medium mt-2 ml-2">Upload the shoe&apos;s terminal log (lines like <code className="font-mono">FSR 1: 812</code>, <code className="font-mono">Shoe Temp: 22.3 C</code>) saved as .csv or .txt, one file per foot from the same session. The older <code className="font-mono">Time, P1_Toe, …</code> table also works.</p>
               </div>
 
               {error && <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">{error}</div>}
@@ -571,8 +618,8 @@ export default function Home() {
               <div className="flex items-center gap-5">
                 <div className="hidden sm:block"><MadeInPecBadge className="" /></div>
                 <div>
-                  <h1 className="text-3xl font-black text-slate-900 tracking-tight">Clinical Assessment</h1>
-                  <p className="text-sm font-bold text-slate-600">Subject: {sessionID} • {result.gender}, {result.age} y • {result.weight} kg • {currentDate}</p>
+                  <h1 className="text-3xl font-black text-slate-900 tracking-tight">Sensor Pattern Assessment</h1>
+                  <p className="text-sm font-bold text-slate-600">Subject: {sessionID} • {gender}, {age} y • {weight} kg • {currentDate}</p>
                 </div>
               </div>
               <div className="flex gap-3 print:hidden">
@@ -582,32 +629,80 @@ export default function Home() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className={`lg:col-span-12 glass-card rounded-[3rem] p-8 md:p-10 flex flex-col md:flex-row items-center justify-between gap-6 overflow-hidden relative border-l-8 shadow-xl`} style={{ borderLeftColor: overallStyle.ring }}>
-                <div className="relative z-10">
+              <div className="lg:col-span-12 glass-card rounded-[3rem] p-8 md:p-10 flex flex-col md:flex-row items-center justify-between gap-8 overflow-hidden relative border-l-8 shadow-xl" style={{ borderLeftColor: overallStyle.ring }}>
+                <div className="relative z-10 min-w-0">
                   <div className="flex items-center mb-2">
-                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Bilateral Diagnosis</p>
-                    <InfoTooltip title="Bilateral Diagnosis" desc="Overall status is driven by the higher-risk foot as predicted by the ML model." optimal="Healthy Distribution" danger="DFU WARNING or CRITICAL ALERT" />
+                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Bilateral sensor pattern</p>
+                    <InfoTooltip title="Sensor pattern" desc="Your Southampton-trained model summarises the whole session (both feet) into 41 statistics and checks whether it looks like the sessions it was trained on (Isolation Forest). It is a pattern check, not an ulcer prediction." optimal="Typical" danger="Unusual" />
                   </div>
-                  <h2 className={`text-5xl md:text-6xl font-black tracking-tighter ${overallStyle.text}`}>{result.overallStatus}</h2>
+                  <h2 className={`text-4xl md:text-6xl font-black tracking-tighter ${overallStyle.text}`}>{result.overallStatus}</h2>
+                  <p className="text-sm font-semibold text-slate-600 mt-3 max-w-2xl">{pattern.clusterSummary}</p>
                   <div className="flex flex-wrap items-center gap-2 mt-4">
-                    <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">
-                      🧠 {result.model?.algorithm?.replaceAll("_", " ")} · {result.model?.version}
-                    </span>
-                    {result.model?.metrics?.macro_f1 != null && (
-                      <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">CV macro-F1 {(result.model.metrics.macro_f1 * 100).toFixed(0)}%</span>
-                    )}
-                    {result.model?.isBootstrap && (
-                      <span className="px-3 py-1.5 rounded-full bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-800">Starter model · trained on simulated data</span>
+                    <span className={`px-3 py-1.5 rounded-full border text-[11px] font-black ${overallStyle.chip}`}>Group {pattern.cluster}</span>
+                    <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">🧠 {result.model?.name} · KMeans + Isolation Forest</span>
+                    <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">{pattern.featuresUsed}/{pattern.featuresUsed + pattern.featuresImputed} features measured</span>
+                    {!result.model?.calibrationConfirmed && (
+                      <span className="px-3 py-1.5 rounded-full bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-800">FSR calibration not confirmed</span>
                     )}
                   </div>
                 </div>
-                <div className="text-center md:text-right relative z-10">
-                  <div className="flex items-center justify-center md:justify-end mb-1">
-                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Thermal Variance (ΔT)</p>
-                    <InfoTooltip title="Thermal Variance (ΔT)" desc="Difference in mean temperature between the left and right foot — the strongest early indicator of inflammation." optimal="0.0 °C to 1.0 °C" danger="> 2.2 °C" />
+                <div className="flex items-center gap-6 relative z-10">
+                  <div className="text-center">
+                    <AnomalyGauge index={pattern.anomalyIndex} threshold={pattern.anomalyThreshold} level={result.overallLevel} />
+                    <div className="flex items-center justify-center mt-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Anomaly index</p>
+                      <InfoTooltip title="Anomaly index" desc="How isolated this session is compared with the training sessions (0-100). Above the limit marker the Isolation Forest calls it an anomaly." optimal={`below ${Math.round(pattern.anomalyThreshold)}`} danger={`above ${Math.round(pattern.anomalyThreshold)}`} />
+                    </div>
                   </div>
-                  <p className={`text-5xl font-black drop-shadow-sm ${parseFloat(result.abs_deltaT) > 2.2 ? "text-red-500" : "text-orange-500"}`}>{result.abs_deltaT}°C</p>
+                  {result.abs_deltaT !== null && result.abs_deltaT !== undefined && (
+                    <div className="text-center">
+                      <p className={`text-4xl font-black ${parseFloat(result.abs_deltaT) > 2.2 ? "text-red-500" : "text-orange-500"}`}>{result.abs_deltaT}°C</p>
+                      <div className="flex items-center justify-center">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Left/right ΔT</p>
+                        <InfoTooltip title="Thermal asymmetry (ΔT)" desc="Difference in mean temperature between the feet: an early sign of inflammation." optimal="0 - 1 °C" danger="> 2.2 °C" />
+                      </div>
+                    </div>
+                  )}
                 </div>
+              </div>
+
+              <div className="lg:col-span-7 glass-card rounded-[2.5rem] p-7 shadow-xl">
+                <div className="flex items-center mb-4">
+                  <p className="text-sm font-bold uppercase tracking-widest text-slate-500">What stands out</p>
+                  <InfoTooltip title="What stands out" desc="The measured statistics furthest from the training sessions' average, in standard deviations (σ). These drive the anomaly index." />
+                </div>
+                <ul className="space-y-3">
+                  {pattern.topDeviations.map((d) => {
+                    const w = Math.min(100, (Math.abs(d.z) / 4) * 100);
+                    return (
+                      <li key={d.feature} className="grid grid-cols-[1fr_auto] gap-3 items-center">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-slate-800 truncate">{d.label}</p>
+                          <p className="text-[11px] text-slate-500 font-medium">measured {fmt(d.value, 2)} · training avg {fmt(d.trainingMean, 2)}</p>
+                          <div className="h-2 mt-1 rounded-full bg-slate-200/70 overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${w}%`, background: zoneColor(Math.abs(d.z)) }} />
+                          </div>
+                        </div>
+                        <span className="text-sm font-black text-slate-800 w-16 text-right">{d.z > 0 ? "+" : ""}{fmt(d.z, 1)}σ</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              <div className="lg:col-span-5 glass-card rounded-[2.5rem] p-7 shadow-xl space-y-4">
+                <p className="text-sm font-bold uppercase tracking-widest text-slate-500">About this result</p>
+                <ul className="text-sm text-slate-700 font-medium space-y-2.5 list-disc pl-5">
+                  <li>Your model compares this session with the {pattern.featuresUsed + pattern.featuresImputed}-feature profile of its training sessions. <b>It does not predict future ulcers.</b></li>
+                  {pattern.unavailable?.length > 0 && (
+                    <li>Not measured ({pattern.featuresImputed} features, set to the training average):
+                      <ul className="list-[circle] pl-5 mt-1 text-slate-600">{pattern.unavailable.map((u) => <li key={u.reason}>{u.reason}</li>)}</ul>
+                    </li>
+                  )}
+                  {!result.model?.calibrationConfirmed && (
+                    <li className="text-amber-800">FSR readings are converted from raw ADC to {result.model?.forceUnit || "N"} with a placeholder factor. Calibrate the sensors for results you can rely on.</li>
+                  )}
+                </ul>
               </div>
 
               {(result.clinicalFlags?.length > 0 || result.warnings?.length > 0) && (
@@ -627,11 +722,11 @@ export default function Home() {
                 </div>
               )}
 
-              <FootCard title="Left Foot" side="left" data={result.left} isLeft />
-              <FootCard title="Right Foot" side="right" data={result.right} isLeft={false} />
+              <FootCard title="Left Foot" data={result.left} risk={result.risk?.left} isLeft forceUnit={result.model?.forceUnit || "N"} />
+              <FootCard title="Right Foot" data={result.right} risk={result.risk?.right} isLeft={false} forceUnit={result.model?.forceUnit || "N"} />
 
               <p className="lg:col-span-12 text-center text-xs text-slate-500 font-semibold max-w-3xl mx-auto">
-                SmartSole is a screening aid, not a diagnosis. Results must be interpreted by a qualified clinician together with a physical foot examination.
+                SmartSole is a screening aid, not a diagnosis. The sensor-pattern model flags sessions that differ from its training data; it does not predict ulcers. Results must be interpreted by a qualified clinician together with a physical foot examination.
               </p>
             </div>
           </div>
