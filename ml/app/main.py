@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from . import config, inference, jobs, pattern_model, starter, storage, training
 from .features import FEATURE_VERSION, feature_names, session_features
-from .parsing import SensorParseError, parse_sensor_csv
+from .parsing import SensorParseError
 from .schema import (CLINICAL_FIELDS, CLINICAL_KEYS, LABEL_GUIDE, LABELS, REQUIRED_KEYS, SENSOR_HEADER)
 from .synthetic import DEMO_SCENARIOS, demo_session, generate_sessions, to_sensor_csv
 
@@ -203,7 +203,7 @@ def normalise_label(v: Any) -> str | None:
 
 def _parse_pair(left_csv: str, right_csv: str):
     try:
-        return parse_sensor_csv(left_csv), parse_sensor_csv(right_csv)
+        return inference.parse_pair(left_csv, right_csv)
     except SensorParseError as e:
         raise HTTPException(422, detail=str(e)) from e
 
@@ -211,7 +211,7 @@ def _parse_pair(left_csv: str, right_csv: str):
 def _features_payload(meta, left, right) -> dict:
     feats = session_features(meta, left, right)
     return {"left": training._clean(feats["left"]), "right": training._clean(feats["right"]),
-            "abs_delta_t": feats["abs_delta_t"]}
+            "abs_delta_t": training._finite_or_none(feats["abs_delta_t"])}  # NaN is not valid JSON
 
 
 def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
@@ -225,8 +225,8 @@ def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
 
 class PredictRequest(BaseModel):
     meta: dict[str, Any]
-    left_csv: str = Field(min_length=1)
-    right_csv: str = Field(min_length=1)
+    left_csv: str = ""   # empty files get a readable "Left shoe log: File is empty." error
+    right_csv: str = ""
     # Which models to run: any of "kmeans", "isolation_forest", "risk_classifier" (default: all).
     models: list[str] | None = None
 
@@ -507,9 +507,12 @@ def template(name: str):
                    "height_cm": "175", "diabetes_years": "11", "hba1c": "8.1", "neuropathy": "yes", "pad": "no",
                    "deformity": "yes", "prior_ulcer": "no", "prior_amputation": "no"}
         text = pd.DataFrame([example], columns=cols).to_csv(index=False)
-    elif name == "sensor_log.csv":
-        s = generate_sessions(1, seed=3)[0]
-        text = to_sensor_csv(s["left_df"])
+    elif name in ("sensor_log.csv", "sensor_log_right.csv"):  # current firmware: terminal log, right shoe
+        text = demo_session("healthy")["right_csv"]
+    elif name == "sensor_log_left.csv":  # left shoe: FSR only
+        text = demo_session("healthy")["left_csv"]
+    elif name == "sensor_log_legacy.csv":
+        text = to_sensor_csv(generate_sessions(1, seed=3)[0]["left_df"])
     else:
         raise HTTPException(404, detail="Unknown template.")
     return PlainTextResponse(text, media_type="text/csv",

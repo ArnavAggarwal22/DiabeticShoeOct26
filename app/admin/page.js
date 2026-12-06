@@ -403,7 +403,8 @@ function BulkImport({ api, schema, onSaved }) {
     <Card title="Bulk import" subtitle="One manifest row per session; select all referenced log files at once."
       actions={<>
         <Button variant="ghost" onClick={() => downloadFrom(api, "templates/manifest.csv", "manifest.csv")}>Manifest template</Button>
-        <Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log.csv", "sensor_log_example.csv")}>Example log</Button>
+        <Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log_left.csv", "example_left_shoe.csv")}>Example left log</Button>
+        <Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log_right.csv", "example_right_shoe.csv")}>Example right log</Button>
       </>}>
       <div className="space-y-4">
         <p className="text-xs text-slate-500">Manifest columns: <code className="font-mono">{schema.manifest_columns.join(", ")}</code>. Labels: {schema.labels.join(" / ")} (blank = unlabelled). Booleans: yes/no.</p>
@@ -767,7 +768,7 @@ function Guide({ schema, api }) {
         </div>
       </Card>
 
-      <Card title="Sensor log format" actions={<Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log.csv", "sensor_log_example.csv")}>Download example</Button>}>
+      <Card title="Sensor log format" actions={<><Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log_left.csv", "example_left_shoe.csv")}>Left example</Button><Button variant="ghost" onClick={() => downloadFrom(api, "templates/sensor_log_right.csv", "example_right_shoe.csv")}>Right example</Button></>}>
         <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Current firmware (terminal log)</p>
         <pre className="bg-slate-900 text-teal-200 text-xs rounded-xl p-4 overflow-x-auto">{`22:48:45.458 ===== SMART SHOE =====
 22:48:45.497 Shoe Temp: 22.30 C        (right shoe only)

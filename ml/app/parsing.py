@@ -40,6 +40,7 @@ from . import config
 ZONES = ["toe", "met", "heel", "mid"]
 EXTRA_COLS = ["temp", "rh", "skin_temp", "shoe_temp", "ir_ambient", "ax", "ay", "az", "gx", "gy", "gz", "accel", "steps"]
 STD_COLS = ["t", *ZONES, *EXTRA_COLS]
+TEMP_RANGE = (-10.0, 60.0)  # °C; anything outside is a sensor error, not a foot
 
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2}(?:[.,]\d+)?)$")
 _LEAD_TS = re.compile(r"^\s*(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}[ T]+)?(\d{1,2}):(\d{2}):(\d{2}(?:[.,]\d+)?)(?![\d:])\s*")
@@ -124,6 +125,9 @@ def _parse_time(token: str) -> float | None:
 def _clean_line(raw: str) -> str:
     line = raw.replace("﻿", "").replace("\x00", "").strip()
     line = line.replace('"', " ").replace("'", " ")
+    # Decimal commas from phones in European locales ("Humidity: 63,66 %") -> "63.66". The lookahead
+    # keeps "FSR 1: 812,22:48:46" (a value followed by a time column) intact.
+    line = re.sub(r"(:\s*-?\d+),(\d+)(?![\d:])", r"\1.\2", line)
     # CSV exports put the time and the message in separate cells: rejoin them with spaces.
     line = re.sub(r"\s*[,;\t]\s*", " ", line)
     return re.sub(r"\s+", " ", line).strip()
@@ -298,6 +302,27 @@ def parse_sensor_csv(text: str) -> ParsedLog:
             "Time, P1_Toe, P2_Met, P3_Heel, P4_Mid, Temp, Hum."
         )
 
+    # Sensor-error values become missing instead of skewing the statistics: a disconnected
+    # temperature probe reads -127 °C, and a Bluetooth glitch can merge digits into an ADC value
+    # far beyond the 12-bit range.
+    sanity: list[str] = []
+    temp_cols = ["temp", "skin_temp", "shoe_temp", "ir_ambient"]
+    bad = df[temp_cols].lt(TEMP_RANGE[0]) | df[temp_cols].gt(TEMP_RANGE[1])
+    if bad.any().any():
+        sanity.append(f"{int(bad.sum().sum())} temperature reading(s) outside {TEMP_RANGE[0]:g} to {TEMP_RANGE[1]:g} °C "
+                      "ignored (sensor error, e.g. -127 °C = probe disconnected).")
+        df[temp_cols] = df[temp_cols].mask(bad)
+    bad_rh = df["rh"].lt(0) | df["rh"].gt(100)
+    if bad_rh.any():
+        sanity.append(f"{int(bad_rh.sum())} humidity reading(s) outside 0-100 % ignored (sensor error).")
+        df["rh"] = df["rh"].mask(bad_rh)
+    if info["pressure_unit"] == "adc":
+        bad_adc = df[ZONES].lt(0) | df[ZONES].gt(config.ADC_MAX)
+        if bad_adc.any().any():
+            sanity.append(f"{int(bad_adc.sum().sum())} FSR value(s) outside 0-{config.ADC_MAX} ignored "
+                          "(corrupted reading, e.g. digits merged by a Bluetooth glitch).")
+            df[ZONES] = df[ZONES].mask(bad_adc)
+
     # Final temperature column: skin (IR object) > generic temp > shoe/board temperature.
     df["temp"] = df["skin_temp"].combine_first(df["temp"]).combine_first(df["shoe_temp"])
 
@@ -307,7 +332,8 @@ def parse_sensor_csv(text: str) -> ParsedLog:
     default_dt = 3.0 if terminal else 1.0 / config.DEFAULT_SAMPLING_HZ
     if time_ok:
         t = pd.Series(t).interpolate(limit_direction="both").to_numpy()
-        t = np.where(np.diff(t, prepend=t[0]) < -43000, t + 86400, t)  # midnight rollover
+        # Midnight rollover: every reading after 00:00 (not just the first) moves one day on.
+        t = t + 86400 * np.cumsum(np.diff(t, prepend=t[0]) < -43000)
         t = np.maximum.accumulate(t)
         if len(t) > 1 and np.median(np.diff(t)) >= 20 and not terminal:  # milliseconds -> seconds
             t = t / 1000.0
@@ -321,7 +347,7 @@ def parse_sensor_csv(text: str) -> ParsedLog:
     hz = (len(df) - 1) / duration if duration > 0 else 1.0 / default_dt
 
     # --- quality report --------------------------------------------------------------------
-    warnings: list[str] = []
+    warnings: list[str] = list(sanity)
     if info.get("skipped_rows"):
         warnings.append(f"{info['skipped_rows']} malformed row(s) skipped.")
     if not time_ok:
@@ -356,14 +382,9 @@ def parse_sensor_csv(text: str) -> ParsedLog:
     if not has_temp:
         warnings.append("No temperature readings in this log (this shoe may not have a temperature sensor).")
     else:
-        bad_temp = int(((df["temp"] < 10) | (df["temp"] > 45)).sum())
-        if bad_temp:
-            warnings.append(f"temperature: {bad_temp} value(s) outside 10-45 °C.")
-    if df["rh"].notna().any():
-        bad_rh = int(((df["rh"] < 0) | (df["rh"] > 100)).sum())
-        if bad_rh:
-            warnings.append(f"humidity: {bad_rh} value(s) outside 0-100 % clipped.")
-        df["rh"] = df["rh"].clip(0, 100)
+        cold = int(((df["temp"] < 15) | (df["temp"] > 45)).sum())
+        if cold:
+            warnings.append(f"temperature: {cold} value(s) outside 15-45 °C (unusual for skin or in-shoe air).")
 
     sensors = {
         "pressure": [z for z in ZONES if df[z].notna().any()],

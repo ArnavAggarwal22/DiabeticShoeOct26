@@ -230,3 +230,55 @@ def test_predict_rejects_empty_or_unknown_model_selection(client):
     base = {"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]}
     assert client.post("/predict", json={**base, "models": []}).status_code == 422
     assert client.post("/predict", json={**base, "models": ["svm"]}).status_code == 422
+
+
+# --- regressions found by the dummy-data QA pass --------------------------------------------
+
+def _read_sample(name):
+    import os
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "samples", name), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def test_errors_name_the_file_and_empty_files_are_explained(client):
+    r = client.post("/predict", json={"meta": {"age": 50, "sex": "Male", "weight_kg": 70}, "left_csv": "",
+                                      "right_csv": _read_sample("right_walking_normal.txt")})
+    assert r.status_code == 422 and r.json()["detail"] == "Left shoe log: File is empty."
+    r = client.post("/predict", json={"meta": {"age": 50, "sex": "Male", "weight_kg": 70},
+                                      "left_csv": _read_sample("left_walking_normal.txt"), "right_csv": "hello\nworld"})
+    assert r.status_code == 422 and r.json()["detail"].startswith("Right shoe log:")
+
+
+def test_step_counter_reset_and_swapped_files(client):
+    import re
+    right = _read_sample("right_walking_normal.txt")
+    parts = right.split("===== SMART SHOE =====")
+    steps = [int(m) for m in re.findall(r"Steps Estimate: (\d+)", right)]
+    # counter resets to 0 halfway through the recording
+    reset = parts[0] + "".join("===== SMART SHOE =====" + (re.sub(r"Steps Estimate: \d+", f"Steps Estimate: {steps[i] - steps[29]}", p)
+                                                          if i >= 30 else p) for i, p in enumerate(parts[1:]))
+    meta = {"age": 50, "sex": "Male", "weight_kg": 70}
+    body = client.post("/predict", json={"meta": meta, "left_csv": _read_sample("left_walking_normal.txt"), "right_csv": reset}).json()
+    assert body["right"]["steps"] == steps[-1] - steps[0] - (steps[30] - steps[29])  # nothing lost except the reset step
+    swapped = client.post("/predict", json={"meta": meta, "left_csv": right, "right_csv": _read_sample("left_walking_normal.txt")}).json()
+    assert any("swapped" in w for w in swapped["warnings"])
+
+
+def test_admin_accepts_fsr_only_left_shoe(client):
+    """Left shoe has no temperature sensor -> left/right delta-T is NaN; must not crash JSON responses."""
+    meta = {"age": 61, "sex": "Female", "weight_kg": 70}
+    left, right = _read_sample("left_walking_normal.txt"), _read_sample("right_walking_normal.txt")
+    pv = client.post("/admin/sessions/preview", headers=H, json={"meta": meta, "left_csv": left, "right_csv": right})
+    assert pv.status_code == 200 and pv.json()["features"]["abs_delta_t"] is None
+    add = client.post("/admin/sessions", headers=H, json={"patient_id": "QA1", "meta": meta, "left_csv": left,
+                                                          "right_csv": right, "left_label": "low", "right_label": "low"})
+    assert add.status_code == 200
+    assert client.get(f"/admin/sessions/{add.json()['id']}", headers=H).status_code == 200
+    client.delete(f"/admin/sessions/{add.json()['id']}", headers=H)
+
+
+def test_example_log_templates_use_terminal_format(client):
+    for name in ("sensor_log_left.csv", "sensor_log_right.csv", "sensor_log.csv"):
+        text = client.get(f"/admin/templates/{name}", headers=H).text
+        assert "===== SMART SHOE =====" in text and "FSR 1:" in text
+    assert "Shoe Temp:" in client.get("/admin/templates/sensor_log_right.csv", headers=H).text

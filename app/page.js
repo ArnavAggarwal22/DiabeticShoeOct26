@@ -400,8 +400,26 @@ export default function Home() {
     return `${Math.max(rows, 0)} rows · ${size}`;
   };
 
-  const handleFile = (setter) => async (file) => {
-    const csv = await readFile(file);
+  // Check each file as soon as it is chosen, so problems show up on the tile instead of as a
+  // silently disabled button or a server error later.
+  const handleFile = (setter, side) => async (file) => {
+    const clear = () => setter({ csv: "", name: "", info: "" });
+    let csv;
+    try {
+      csv = await readFile(file);
+    } catch {
+      clear();
+      return setError(`${side} shoe: could not read "${file.name}".`);
+    }
+    if (!csv.trim()) {
+      clear();
+      return setError(`${side} shoe: "${file.name}" is empty. Choose the log saved from the phone terminal app.`);
+    }
+    if (csv.startsWith("PK") || csv.slice(0, 2000).includes(" ")) {
+      clear();
+      return setError(`${side} shoe: "${file.name}" is a binary file (e.g. an Excel workbook). Save or export it as .csv or .txt.`);
+    }
+    setError("");
     setter({ csv, name: file.name, info: describe(csv) });
   };
 
@@ -611,8 +629,8 @@ export default function Home() {
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-2">Bilateral Telemetry Upload</label>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <UploadTile side="L" name={left.name} info={left.info} onFile={handleFile(setLeft)} />
-                  <UploadTile side="R" name={right.name} info={right.info} onFile={handleFile(setRight)} />
+                  <UploadTile side="L" name={left.name} info={left.info} onFile={handleFile(setLeft, "Left")} />
+                  <UploadTile side="R" name={right.name} info={right.info} onFile={handleFile(setRight, "Right")} />
                 </div>
                 <p className="text-[11px] text-slate-500 font-medium mt-2 ml-2">Upload the shoe&apos;s terminal log (lines like <code className="font-mono">FSR 1: 812</code>, <code className="font-mono">Shoe Temp: 22.3 C</code>) saved as .csv or .txt, one file per foot from the same session. The older <code className="font-mono">Time, P1_Toe, …</code> table also works.</p>
               </div>

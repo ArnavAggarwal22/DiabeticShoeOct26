@@ -122,8 +122,12 @@ def _reference_stats(X: pd.DataFrame, y: list[str]) -> dict:
     }
 
 
+def _finite_or_none(v):
+    return None if isinstance(v, float) and not math.isfinite(v) else v
+
+
 def _clean(d: dict) -> dict:
-    return {k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in d.items()}
+    return {k: _finite_or_none(v) for k, v in d.items()}
 
 
 # --- dataset assembly ----------------------------------------------------------------------
@@ -132,7 +136,8 @@ def refresh_session_features(session: dict) -> dict:
     """Recompute features from the raw logs (after edits or a feature-engineering upgrade)."""
     left, right = parse_sensor_csv(session["left_csv"]), parse_sensor_csv(session["right_csv"])
     feats = session_features(session["meta"], left, right)
-    feats = {"left": _clean(feats["left"]), "right": _clean(feats["right"]), "abs_delta_t": feats["abs_delta_t"]}
+    feats = {"left": _clean(feats["left"]), "right": _clean(feats["right"]),
+             "abs_delta_t": _finite_or_none(feats["abs_delta_t"])}  # NaN when a shoe has no temperature sensor
     storage.update_session(session["id"], {"features": feats, "feature_version": FEATURE_VERSION,
                                            "quality": {"left": left.quality, "right": right.quality}})
     session["features"] = feats

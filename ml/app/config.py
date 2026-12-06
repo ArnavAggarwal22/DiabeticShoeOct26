@@ -28,6 +28,9 @@ PRESSURE_SCALE = float(os.getenv("PRESSURE_SCALE", "100"))
 # Physical position of FSR 1..4 on the insole (current firmware prints them as "FSR 1: <adc>").
 FSR_ZONES = [z.strip() for z in os.getenv("FSR_ZONES", "toe,met,heel,mid").split(",") if z.strip()]
 
+# Highest valid raw FSR value (12-bit ADC on the ESP32). Larger values are treated as corrupted.
+ADC_MAX = int(os.getenv("ADC_MAX", "4095"))
+
 # Used when the CSV has no parsable time column.
 DEFAULT_SAMPLING_HZ = float(os.getenv("DEFAULT_SAMPLING_HZ", "10"))
 

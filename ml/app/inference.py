@@ -11,7 +11,7 @@ import pandas as pd
 
 from . import pattern_model, storage
 from .features import FEATURE_VERSION, HIGH_PRESSURE_KPA, session_features
-from .parsing import parse_sensor_csv
+from .parsing import SensorParseError, parse_sensor_csv
 from .schema import LABEL_SEVERITY, LABELS, ZONES
 
 _lock = threading.Lock()
@@ -166,7 +166,8 @@ def _stat(df: pd.DataFrame, col: str, fn, nd: int = 2):
 def _foot_summary(log, side_code: str) -> dict:
     """Display values for one foot: calibrated zone forces, climate, motion and data quality."""
     df, q = log.df, log.quality
-    steps = df["steps"].dropna()
+    steps = df["steps"].dropna().to_numpy()
+    increments = np.diff(steps) if len(steps) > 1 else np.array([])
     return {
         "zones": pattern_model.zone_peaks(log, side_code),           # calibrated force per zone
         "raw": {z: {"mean": _stat(df, z, np.mean, 1), "peak": _stat(df, z, np.max, 1)} for z in ZONES},
@@ -177,7 +178,8 @@ def _foot_summary(log, side_code: str) -> dict:
         "temp": _stat(df, "temp", np.mean),
         "humidity": _stat(df, "rh", np.mean, 1),
         "acceleration": _stat(df, "accel", np.mean),
-        "steps": int(steps.max() - steps.min()) if len(steps) > 1 else None,
+        # Sum of increments: survives the shoe's step counter resetting during the recording.
+        "steps": int(increments[increments > 0].sum()) if len(steps) > 1 else None,
         "readings": q.get("rows"),
         "durationS": q.get("duration_s"),
         "sensors": q.get("sensors"),
@@ -211,6 +213,17 @@ def _risk_estimate(meta: dict, left, right, feats: dict) -> dict | None:
                      "probabilities": {k: round(v, 4) for k, v in proba.items()},
                      "drivers": _drivers(model, x, classes, art["reference"], score)}
     return out
+
+
+def parse_pair(left_csv: str, right_csv: str):
+    """Parse both logs; errors name the file ("Left shoe log: ...") so the user knows which to fix."""
+    logs = []
+    for side, text in (("Left", left_csv), ("Right", right_csv)):
+        try:
+            logs.append(parse_sensor_csv(text or ""))
+        except SensorParseError as e:
+            raise SensorParseError(f"{side} shoe log: {e}") from e
+    return logs
 
 
 MODEL_IDS = ("kmeans", "isolation_forest", "risk_classifier")
@@ -258,7 +271,7 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
         raise ModelSelectionError(f"Unknown model(s): {', '.join(unknown)}. Choose from: {', '.join(MODEL_IDS)}.")
     if not selected:
         raise ModelSelectionError("Select at least one model to run.")
-    left, right = parse_sensor_csv(left_csv), parse_sensor_csv(right_csv)
+    left, right = parse_pair(left_csv, right_csv)
     try:
         pattern = pattern_model.analyse(left, right)
     except pattern_model.PatternModelError as e:
@@ -294,6 +307,11 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
             flags.append({"code": "HIGH_HUMIDITY", "side": side, "severity": "low",
                           "message": f"{side.capitalize()} shoe: in-shoe humidity above 75% for "
                                      f"{rh_frac * 100:.0f}% of the recording (skin maceration risk)."})
+
+    ls, rs = left.quality.get("sensors", {}), right.quality.get("sensors", {})
+    if (ls.get("temperature") or ls.get("motion")) and not (rs.get("temperature") or rs.get("motion")):
+        warnings.insert(0, "The left file has temperature/motion readings but the right file has none. On this hardware "
+                           "the right shoe carries those sensors, so check the two files were not swapped.")
 
     has_dt = abs_dt is not None and math.isfinite(abs_dt)
     if has_dt and abs_dt > 2.2:

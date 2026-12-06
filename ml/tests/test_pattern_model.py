@@ -190,3 +190,53 @@ def test_gzip_upload_through_api():
         assert r.json()["overallLevel"] == "normal"
         bad = c.post("/predict", content=b"not gzip", headers={"Content-Type": "application/json", "Content-Encoding": "gzip"})
         assert bad.status_code == 400
+
+
+# --- regressions found by the dummy-data QA pass --------------------------------------------
+
+SAMPLES = os.path.join(os.path.dirname(__file__), "..", "..", "samples")
+
+
+def _sample(name: str) -> str:
+    with open(os.path.join(SAMPLES, name), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+@pytest.mark.parametrize("name", ["left_walking_normal.txt", "right_walking_normal.txt", "left_forefoot_hotspot.txt",
+                                  "right_hot_humid.txt", "right_walking_normal_export.csv"])
+def test_sample_files_parse(name):
+    log = parse_sensor_csv(_sample(name))
+    assert log.quality["rows"] == 60 and log.quality["has_time_column"] and log.df["met"].max() > 0
+
+
+def test_disconnected_temperature_probe_is_ignored():
+    text = _sample("right_walking_normal.txt").replace("Skin/Object: 3", "Skin/Object: -127.00 C X").replace("C X", "", 0)
+    text = __import__("re").sub(r"Skin/Object: -127\.00 C X[\d.]+ C", "Skin/Object: -127.00 C", text)
+    log = parse_sensor_csv(text)
+    assert log.df["skin_temp"].isna().all() and log.df["temp"].between(20, 40).all()  # falls back to shoe temp
+    assert any("-127" in w for w in log.quality["warnings"])
+
+
+def test_decimal_commas_are_read_as_decimals():
+    text = __import__("re").sub(r"(Humidity|Skin/Object): (\d+)\.(\d+)", r"\1: \2,\3", _sample("right_walking_normal.txt"))
+    ref = parse_sensor_csv(_sample("right_walking_normal.txt")).df
+    df = parse_sensor_csv(text).df
+    assert np.allclose(df["rh"], ref["rh"]) and np.allclose(df["skin_temp"], ref["skin_temp"])
+
+
+def test_corrupted_adc_values_are_ignored():
+    text = _sample("left_walking_normal.txt").replace("FSR 2: ", "FSR 2: 9", 1)  # e.g. "FSR 2: 921" -> "FSR 2: 9921"...
+    text = __import__("re").sub(r"FSR 3: (\d+)", lambda m: "FSR 3: 25412541" if m.start() < 400 else m.group(0), text)
+    log = parse_sensor_csv(text)
+    assert log.df[["toe", "met", "heel", "mid"]].max().max() <= 4095
+    assert any("outside 0-4095" in w for w in log.quality["warnings"])
+
+
+def test_midnight_rollover_keeps_the_real_duration():
+    lines = []
+    for k in range(10):
+        s = (23 * 3600 + 59 * 60 + 45 + 3 * k) % 86400
+        t = f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}.000"
+        lines += [f"{t} ===== SMART SHOE =====", *(f"{t} FSR {i}: {100 * i + k}" for i in range(1, 5)), f"{t} -----------"]
+    q = parse_sensor_csv("\n".join(lines)).quality
+    assert q["has_time_column"] and abs(q["duration_s"] - 27) < 1e-6
