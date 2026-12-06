@@ -12,3 +12,14 @@ os.environ["ADMIN_TOKEN"] = "test-token"
 os.environ["BOOTSTRAP_PATIENTS"] = "120"
 os.environ["MIN_SAMPLES_PER_CLASS"] = "3"
 os.environ.pop("SOUTHAMPTON_CONFIG", None)
+# Never use real OpenRouter keys in tests (ml/.env only fills variables that are not already set).
+os.environ["OPENROUTER_API_KEYS"] = ""
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def client_factory():
+    from fastapi.testclient import TestClient
+    from app import main
+    return lambda: TestClient(main.app)

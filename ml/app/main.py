@@ -44,7 +44,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from . import config, inference, jobs, pattern_model, starter, storage, training
+from . import ai_analysis, config, inference, jobs, pattern_model, starter, storage, training
 from .features import FEATURE_VERSION, feature_names, session_features
 from .parsing import SensorParseError
 from .schema import (CLINICAL_FIELDS, CLINICAL_KEYS, LABEL_GUIDE, LABELS, REQUIRED_KEYS, SENSOR_HEADER)
@@ -232,7 +232,8 @@ class PredictRequest(BaseModel):
     meta: dict[str, Any]
     left_csv: str = ""   # empty files get a readable "Left shoe log: File is empty." error
     right_csv: str = ""
-    # Which models to run: any of "kmeans", "isolation_forest", "risk_classifier" (default: all).
+    # Which models to run: "kmeans", "isolation_forest", "risk_classifier", "ai_analysis"
+    # (default: all except "ai_analysis", which costs OpenRouter credit).
     models: list[str] | None = None
     # What the patient was doing: "sitting" | "standing" | "walking" (default: detected from the data).
     activity: str | None = None
@@ -280,6 +281,10 @@ def predict(req: PredictRequest):
                       "anomalyIndex": pat.get("anomalyIndex"), "cluster": pat.get("cluster"),
                       "activity": result["activity"]["used"],
                       "abs_deltaT": result["abs_deltaT"]}
+        if result.get("ai"):
+            ai = result["ai"]
+            log_result["ai"] = ({"risk": ai["result"]["overall_risk"], "score": ai["result"]["risk_score"],
+                                 "model": ai["model"], "key": ai["keyNumber"]} if ai.get("result") else {"error": ai.get("error")})
         if result["risk"]:
             for side in ("left", "right"):
                 log_result[side] = {k: result["risk"][side][k] for k in ("riskLevel", "score")}
@@ -559,6 +564,16 @@ def train(body: TrainIn):
 def train_status():
     """Poll this after POST /admin/train: status is running | succeeded | failed | idle."""
     return jobs.status()
+
+
+@app.get("/admin/ai/status", dependencies=[Depends(require_admin)])
+def ai_status():
+    """Which API key is current, which keys/models are temporarily skipped, and the model order."""
+    settings = ai_analysis.load_settings()
+    now = __import__("time").time()
+    return {"configured": ai_analysis.available(), "keys": ai_analysis.key_status(), "models": settings["models"],
+            "skipped_models": {m: {"seconds_left": int(u - now), "reason": r}
+                               for m, (u, r) in ai_analysis._model_skip.items() if u > now}}
 
 
 @app.get("/admin/models", dependencies=[Depends(require_admin)])

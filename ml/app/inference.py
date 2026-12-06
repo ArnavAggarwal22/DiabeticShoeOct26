@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from . import activity as activity_mod
+from . import ai_analysis
 from . import pattern_model, storage
 from .features import FEATURE_VERSION, HIGH_PRESSURE_KPA, session_features
 from .parsing import SensorParseError, parse_sensor_csv
@@ -227,7 +228,8 @@ def parse_pair(left_csv: str, right_csv: str):
     return logs
 
 
-MODEL_IDS = ("kmeans", "isolation_forest", "risk_classifier")
+MODEL_IDS = ("kmeans", "isolation_forest", "risk_classifier", "ai_analysis")
+DEFAULT_MODEL_IDS = ("kmeans", "isolation_forest", "risk_classifier")  # AI analysis is opt-in: it costs credit
 
 
 class ModelSelectionError(ValueError):
@@ -261,12 +263,17 @@ def available_models() -> list[dict]:
          "description": "Whether the session's sensor pattern is typical or unusual (0-100 anomaly index).",
          "note": f"{pattern_note} - trained in Google Colab"},
         risk,
+        {"id": "ai_analysis", "available": ai_analysis.available(),
+         "name": "AI analysis (OpenRouter LLMs)",
+         "description": "A large language model reads the session summary with a clinical prompt and gives its own assessment.",
+         "note": (f"{len(ai_analysis.load_settings()['models'])} models best-first with automatic fallback, "
+                  f"{len(ai_analysis.api_keys())} API key(s)") if ai_analysis.available() else "set OPENROUTER_API_KEYS to enable"},
     ]
 
 
 def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None = None,
             activity: str | None = None) -> dict:
-    chosen = set(MODEL_IDS if models is None else models)  # None = all models
+    chosen = set(DEFAULT_MODEL_IDS if models is None else models)  # None = all models except the AI
     selected = [m for m in MODEL_IDS if m in chosen]
     unknown = sorted(chosen - set(MODEL_IDS))
     if unknown:
@@ -332,6 +339,13 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
                                     "consecutive days, reduce activity and consult a clinician."})
 
     risk = _risk_estimate(meta, left, right, feats) if "risk_classifier" in selected else None
+    ai = None
+    if "ai_analysis" in selected:
+        act_info = {"selected": activity, "detected": detected}
+        try:
+            ai = ai_analysis.analyse(meta, left, right, act_info)
+        except ai_analysis.AIAnalysisError as e:
+            ai = {"error": str(e), "attempts": e.attempts}
 
     # Headline: the anomaly detector if selected, else the risk classifier, else the KMeans group.
     if use_if:
@@ -345,20 +359,27 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
         worst = max((risk["left"]["riskLevel"].lower(), risk["right"]["riskLevel"].lower()), key=LABELS.index)
         level = {"low": "normal", "moderate": "borderline", "high": "anomaly"}[worst]
         status = f"{worst.capitalize()} ulcer risk"
+    elif ai and ai.get("result"):
+        worst = ai["result"]["overall_risk"]
+        level = {"low": "normal", "moderate": "borderline", "high": "anomaly"}[worst]
+        status = f"{worst.capitalize()} risk (AI analysis)"
     elif use_km:
         level, status = "normal", f"Sensor-pattern group {pattern['cluster']}"
+    elif ai:
+        raise NoModelError(f"AI analysis failed: {ai['error']}")
     else:
         raise NoModelError("The risk classifier is not available - train one from the admin page.")
     return {
         "overallLevel": level,
         "overallStatus": status,
-        "modelsUsed": [m for m in selected if m != "risk_classifier" or risk],
+        "modelsUsed": [m for m in selected if (m != "risk_classifier" or risk) and (m != "ai_analysis" or ai)],
         "activity": {"selected": activity, "detected": detected, "used": used_activity, "model": activity_model},
         "abs_deltaT": f"{abs_dt:.2f}" if has_dt else None,
         "pattern": pattern,
         "left": feet["left"],
         "right": feet["right"],
         "risk": risk,
+        "ai": ai,
         "clinicalFlags": flags,
         "warnings": warnings,
         "model": calibration,

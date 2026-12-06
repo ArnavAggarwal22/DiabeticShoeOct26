@@ -29,3 +29,5 @@ services:
         value: "1"
       - key: LOG_PREDICTIONS
         value: "true"
+      - key: OPENROUTER_API_KEYS
+        sync: false # comma-separated OpenRouter keys for the AI analysis, tried in order (key 1 -> 2 -> 3)

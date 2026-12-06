@@ -62,14 +62,16 @@ const DEFAULT_MODELS = [
   { id: "kmeans", name: "KMeans clustering (2 groups)", description: "Which of the 2 sensor-pattern groups the session resembles.", note: "Your Southampton model, trained in Google Colab", available: true },
   { id: "isolation_forest", name: "Isolation Forest anomaly detector", description: "Whether the session's sensor pattern is typical or unusual (0-100 anomaly index).", note: "Your Southampton model, trained in Google Colab", available: true },
   { id: "risk_classifier", name: "Ulcer risk classifier", description: "Low / moderate / high diabetic-foot-ulcer risk per foot.", note: "", available: true },
+  { id: "ai_analysis", name: "AI analysis (OpenRouter LLMs)", description: "A large language model reads the session with a clinical prompt and gives its own assessment.", note: "Uses OpenRouter credit; takes 20-60 s", available: true },
 ];
+const DEFAULT_SELECTED = ["kmeans", "isolation_forest", "risk_classifier"]; // AI is opt-in (costs credit)
 const MODEL_PREF_KEY = "smartsole_models";
 const ACTIVITY_OPTIONS = [
   ["sitting", "Sitting", "🪑", "Seated, feet resting"],
   ["standing", "Standing", "🧍", "Upright, not walking"],
   ["walking", "Walking", "🚶", "Normal walking"],
 ];
-const MODEL_SHORT = { kmeans: "KMeans", isolation_forest: "Isolation Forest", risk_classifier: "Risk classifier" };
+const MODEL_SHORT = { kmeans: "KMeans", isolation_forest: "Isolation Forest", risk_classifier: "Risk classifier", ai_analysis: "AI analysis" };
 
 const readFile = (file) =>
   new Promise((resolve, reject) => {
@@ -349,6 +351,77 @@ const FootCard = ({ title, data, risk, riskStarter, isLeft, forceUnit }) => {
   );
 };
 
+const FindingList = ({ title, items }) => (items?.length ? (
+  <div><p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1.5">{title}</p>
+    <ul className="text-sm text-slate-700 font-medium space-y-1 list-disc pl-5">{items.map((x, i) => <li key={i}>{x}</li>)}</ul></div>
+) : null);
+
+const AI_STYLE = { low: "bg-teal-500", moderate: "bg-amber-500", high: "bg-red-500" };
+const AICard = ({ ai }) => {
+  const [showAttempts, setShowAttempts] = useState(false);
+  const r = ai.result;
+  return (
+    <div className="lg:col-span-12 glass-card rounded-[2.5rem] p-7 shadow-xl border-l-8 border-l-indigo-400">
+      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center mb-1">
+            <p className="text-sm font-bold uppercase tracking-widest text-slate-500">AI analysis</p>
+            <InfoTooltip title="AI analysis" desc="A large language model (via OpenRouter) read a de-identified summary of this session with a fixed clinical prompt (IWGDF guidance) and gave its own assessment. Models are tried best-first; if one fails, the next is used, and API keys switch automatically when one runs out." />
+          </div>
+          {r ? (
+            <>
+              <p className="text-xs font-semibold text-slate-500 mb-3">by <b className="text-slate-700">{ai.model}</b> · API key {ai.keyNumber} · {ai.seconds}s{ai.attempts?.length > 1 ? ` · after ${ai.attempts.length - 1} failed attempt(s)` : ""}</p>
+              <p className="text-base font-semibold text-slate-800 leading-relaxed">{r.summary}</p>
+            </>
+          ) : (
+            <p className="text-sm font-bold text-red-700 mt-2">AI analysis unavailable: {ai.error}</p>
+          )}
+        </div>
+        {r && (
+          <div className="flex gap-3 shrink-0">
+            <div className="glass-input rounded-2xl px-6 py-4 text-center min-w-[9rem]">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Overall</p>
+              <p className="text-3xl font-black text-slate-900 mt-1">{r.risk_score}</p>
+              <span className={`inline-block mt-1 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest text-white ${AI_STYLE[r.overall_risk]}`}>{r.overall_risk} risk</span>
+              <p className="text-[10px] font-bold text-slate-500 mt-1">confidence {r.confidence}{r.iwgdf_risk_category != null ? ` · IWGDF ${r.iwgdf_risk_category}` : ""}</p>
+            </div>
+            {["left_foot", "right_foot"].map((k) => (
+              <div key={k} className="glass-input rounded-2xl px-4 py-4 text-center min-w-[7rem]">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{k === "left_foot" ? "Left" : "Right"}</p>
+                <span className={`inline-block mt-3 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest text-white ${AI_STYLE[r[k]?.risk] || "bg-slate-400"}`}>{r[k]?.risk || "n/a"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {r && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-6">
+          <FindingList title="Key findings" items={r.key_findings} />
+          <FindingList title="Recommendations" items={r.recommendations} />
+          <FindingList title="Left foot" items={r.left_foot?.findings} />
+          <FindingList title="Right foot" items={r.right_foot?.findings} />
+          <FindingList title="Data quality" items={r.data_quality_issues} />
+        </div>
+      )}
+      {ai.attempts?.length > 0 && (
+        <div className="mt-5">
+          <button type="button" onClick={() => setShowAttempts(!showAttempts)} className="text-xs font-bold text-indigo-700 hover:underline">
+            {showAttempts ? "Hide" : "Show"} model attempts ({ai.attempts.length})
+          </button>
+          {showAttempts && (
+            <ol className="mt-2 text-xs text-slate-600 font-medium space-y-1 list-decimal pl-5">
+              {ai.attempts.map((a, i) => (
+                <li key={i}><b className="text-slate-800">{a.model}</b>{a.key ? ` · key ${a.key}` : ""} · {a.status}{a.error ? ` — ${a.error}` : ""}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+      <p className="text-[10px] font-semibold text-slate-400 mt-4">AI output is generated text: verify findings against the measurements. Only a de-identified data summary is sent to OpenRouter (no names or IDs).</p>
+    </div>
+  );
+};
+
 // ---------------------------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------------------------
@@ -373,7 +446,7 @@ export default function Home() {
   const [currentDate, setCurrentDate] = useState("---");
   const [activity, setActivity] = useState("");
   const [modelList, setModelList] = useState(DEFAULT_MODELS);
-  const [selectedModels, setSelectedModels] = useState(DEFAULT_MODELS.map((m) => m.id));
+  const [selectedModels, setSelectedModels] = useState(DEFAULT_SELECTED);
   const requestRef = useRef(null);
 
   useEffect(() => {
@@ -489,7 +562,7 @@ export default function Home() {
       [20, "Reading FSR, temperature & motion logs..."],
       [45, "Summarising the session (41 sensor statistics)..."],
       [70, "Running the pattern model (KMeans + Isolation Forest)..."],
-      [88, "Comparing with the training sessions..."],
+      [88, selectedModels.includes("ai_analysis") ? "Waiting for the AI analysis (can take up to a minute)..." : "Comparing with the training sessions..."],
     ];
     const interval = setInterval(() => {
       setProgress((old) => {
@@ -507,7 +580,7 @@ export default function Home() {
       });
     }, 45);
     return () => clearInterval(interval);
-  }, [step]);
+  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps -- message text only
 
   const reset = () => {
     setStep(0);
@@ -659,7 +732,7 @@ export default function Home() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-2">Models to run <span className="normal-case tracking-normal text-slate-400 font-semibold">— choose one or more</span></label>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {modelList.map((m) => {
                     const on = selectedModels.includes(m.id);
                     return (
@@ -864,6 +937,8 @@ export default function Home() {
                   </div>
                 </div>
               )}
+
+              {result.ai && <AICard ai={result.ai} />}
 
               {(result.clinicalFlags?.length > 0 || result.warnings?.length > 0) && (
                 <div className="lg:col-span-12 grid grid-cols-1 md:grid-cols-2 gap-4">

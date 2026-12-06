@@ -1,0 +1,21 @@
+{
+  "description": "OpenRouter models for the AI analysis, best first. Each request tries them in order and moves to the next model when one fails or returns an unusable answer. Ranked from December 2026 reasoning leaderboards (BenchLM, Noometry, LLM Stats); the lower half favours other providers so a single provider outage cannot stop the analysis. Edit this list to change the order. anthropic/claude-mythos-5.2 was removed: OpenRouter reports no routable endpoint for it on these accounts.",
+  "models": [
+    "anthropic/claude-fable-5.2",
+    "google/gemini-4-neon",
+    "openai/gpt-6.2-astra",
+    "google/gemini-4-carbon",
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-sonnet-5.5",
+    "x-ai/grok-4.7",
+    "qwen/qwen4-max",
+    "moonshotai/kimi-k3.1-pro",
+    "z-ai/glm-5.4"
+  ],
+  "temperature": 0.2,
+  "max_tokens": 4000,
+  "reasoning_effort": "low",
+  "request_timeout_s": 60,
+  "total_budget_s": 150,
+  "model_skip_s": 600
+}

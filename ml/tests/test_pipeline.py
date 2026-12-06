@@ -201,7 +201,8 @@ def test_admin_full_workflow(client):
 
 def test_model_list_names_the_three_real_models(client):
     models = {m["id"]: m for m in client.get("/models").json()}
-    assert set(models) == {"kmeans", "isolation_forest", "risk_classifier"}
+    assert set(models) == {"kmeans", "isolation_forest", "risk_classifier", "ai_analysis"}
+    assert models["ai_analysis"]["available"] is False  # no keys in tests
     assert "KMeans" in models["kmeans"]["name"] and "Isolation Forest" in models["isolation_forest"]["name"]
     assert models["risk_classifier"]["available"] and "risk classifier" in models["risk_classifier"]["name"]
 

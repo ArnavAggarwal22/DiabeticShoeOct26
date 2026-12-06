@@ -38,6 +38,7 @@ export async function POST(request) {
 
   try {
     const res = await mlFetch("/predict", {
+      timeoutMs: 290000, // the AI analysis may try several models
       method: "POST",
       headers: { "Content-Type": "application/json", ...(gzipped ? { "Content-Encoding": "gzip" } : {}) },
       body,
@@ -49,3 +50,4 @@ export async function POST(request) {
 }
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300; // seconds: AI analysis can take a while when it falls back across models

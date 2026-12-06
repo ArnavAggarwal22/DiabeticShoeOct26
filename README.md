@@ -92,6 +92,14 @@ data (`ml/app/activity.py`): the step counter, heel/forefoot load shift and over
 disagrees with the detected activity, the dashboard shows a warning. The activity is saved with
 predictions and admin sessions, so future training data is labelled by activity.
 
+## AI analysis (OpenRouter LLMs), the 4th model
+Tick **AI analysis** on the upload screen. It is opt-in because each run costs OpenRouter credit. It works like this:
+- `ml/app/ai_analysis.py` sends a de-identified JSON summary of the session with a fixed clinical prompt (`PROMPT`, based on IWGDF guidance). The summary covers per-foot zone statistics, a short raw excerpt, temperature, humidity, steps, activity, profile and data-quality notes, and no names or IDs.
+- **Models** are tried best-first from `ml/models/ai_models.json`. The list starts with Claude Fable 5.2, Gemini 4 Neon and GPT-6.2 Astra, ranked from December 2026 reasoning leaderboards. A model that errors, times out or returns invalid JSON is skipped, and the next one is tried. A model that just failed on every key is skipped for 10 minutes.
+- **API keys:** `OPENROUTER_API_KEYS=key1,key2,key3` in `ml/.env` locally, and on Render under **Environment**. Never commit them. When a key is invalid, out of credit or over its limit (HTTP 401, 402 or 403), the next key is used, and later requests keep using it. Key 1 is re-checked after an hour.
+- The dashboard shows the AI's risk (overall and per foot), its findings and recommendations, which model and key answered, and every attempt. `GET /admin/ai/status` shows the current key and which models are skipped.
+- Cost: about $0.10 per analysis with the top model and about $0.02 with Grok 4.7. Accounts with no purchased credit can only use the cheaper models, so add credit to use the top ones.
+
 ## The ML backend (trainable risk classifier)
 
 ### Pipeline
