@@ -227,6 +227,8 @@ class PredictRequest(BaseModel):
     meta: dict[str, Any]
     left_csv: str = Field(min_length=1)
     right_csv: str = Field(min_length=1)
+    # Which models to run: any of "kmeans", "isolation_forest", "risk_classifier" (default: all).
+    models: list[str] | None = None
 
 
 @app.get("/")
@@ -256,8 +258,8 @@ def health():
 def predict(req: PredictRequest):
     meta = normalise_meta(req.meta)
     try:
-        result = inference.predict(meta, req.left_csv, req.right_csv)
-    except SensorParseError as e:
+        result = inference.predict(meta, req.left_csv, req.right_csv, req.models)
+    except (SensorParseError, inference.ModelSelectionError) as e:
         raise HTTPException(422, detail=str(e)) from e
     except inference.NoModelError as e:
         if jobs.is_running() and jobs.status().get("kind") == "bootstrap":
@@ -265,10 +267,11 @@ def predict(req: PredictRequest):
                                             "model (about 2 minutes). Please try again shortly.") from e
         raise HTTPException(503, detail=str(e)) from e
     if config.LOG_PREDICTIONS:
-        pat = result["pattern"]
+        pat = result["pattern"] or {}
         log_result = {"overallLevel": result["overallLevel"], "overallStatus": result["overallStatus"],
-                      "sensorPattern": pat["sensorPattern"], "anomalyIndex": pat["anomalyIndex"],
-                      "cluster": pat["cluster"], "abs_deltaT": result["abs_deltaT"]}
+                      "modelsUsed": result["modelsUsed"], "sensorPattern": pat.get("sensorPattern"),
+                      "anomalyIndex": pat.get("anomalyIndex"), "cluster": pat.get("cluster"),
+                      "abs_deltaT": result["abs_deltaT"]}
         if result["risk"]:
             for side in ("left", "right"):
                 log_result[side] = {k: result["risk"][side][k] for k in ("riskLevel", "score")}
@@ -276,6 +279,12 @@ def predict(req: PredictRequest):
         result["predictionId"] = storage.log_prediction(model_version=version, meta=meta, left_csv=req.left_csv,
                                                         right_csv=req.right_csv, result=log_result)
     return result
+
+
+@app.get("/models")
+def models():
+    """The models a prediction can run (KMeans, Isolation Forest, risk classifier) with real names."""
+    return inference.available_models()
 
 
 @app.get("/demo/{scenario}")

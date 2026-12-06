@@ -57,6 +57,15 @@ const encodeUpload = async (payload) => {
   return { body: await new Response(stream).blob(), gzipped: true };
 };
 
+// The three models a prediction can run. Real names/notes are fetched from the ML service (/api/models).
+const DEFAULT_MODELS = [
+  { id: "kmeans", name: "KMeans clustering (2 groups)", description: "Which of the 2 sensor-pattern groups the session resembles.", note: "Your Southampton model, trained in Google Colab", available: true },
+  { id: "isolation_forest", name: "Isolation Forest anomaly detector", description: "Whether the session's sensor pattern is typical or unusual (0-100 anomaly index).", note: "Your Southampton model, trained in Google Colab", available: true },
+  { id: "risk_classifier", name: "Ulcer risk classifier", description: "Low / moderate / high diabetic-foot-ulcer risk per foot.", note: "", available: true },
+];
+const MODEL_PREF_KEY = "smartsole_models";
+const MODEL_SHORT = { kmeans: "KMeans", isolation_forest: "Isolation Forest", risk_classifier: "Risk classifier" };
+
 const readFile = (file) =>
   new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -357,13 +366,31 @@ export default function Home() {
 
   const [sessionID, setSessionID] = useState("---");
   const [currentDate, setCurrentDate] = useState("---");
+  const [modelList, setModelList] = useState(DEFAULT_MODELS);
+  const [selectedModels, setSelectedModels] = useState(DEFAULT_MODELS.map((m) => m.id));
   const requestRef = useRef(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- random ID / locale date must be generated client-side to avoid a hydration mismatch
     setSessionID(`PT-${Math.floor(1000 + Math.random() * 9000)}`);
     setCurrentDate(new Date().toLocaleDateString());
+    try {
+      const saved = JSON.parse(localStorage.getItem(MODEL_PREF_KEY) || "null");
+      if (Array.isArray(saved) && saved.length) setSelectedModels(saved.filter((id) => DEFAULT_MODELS.some((m) => m.id === id)));
+    } catch { /* storage unavailable: keep defaults */ }
+    fetch("/api/models")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((list) => { if (Array.isArray(list) && list.length) setModelList(list); })
+      .catch(() => { /* keep built-in names */ });
   }, []);
+
+  const toggleModel = (id) => {
+    setSelectedModels((cur) => {
+      const next = cur.includes(id) ? cur.filter((m) => m !== id) : DEFAULT_MODELS.map((m) => m.id).filter((m) => m === id || cur.includes(m));
+      try { localStorage.setItem(MODEL_PREF_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   const describe = (text) => {
     const size = text.length > 1048576 ? `${(text.length / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(text.length / 1024))} KB`;
@@ -412,7 +439,7 @@ export default function Home() {
     const meta = { age, sex: gender, weight_kg: weight };
     for (const [k, v] of Object.entries(clinical)) if (v !== undefined && v !== "") meta[k] = v;
     requestRef.current = (async () => {
-      const { body, gzipped } = await encodeUpload({ meta, left_csv: left.csv, right_csv: right.csv });
+      const { body, gzipped } = await encodeUpload({ meta, left_csv: left.csv, right_csv: right.csv, models: selectedModels });
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(gzipped ? { "Content-Encoding": "gzip" } : {}) },
@@ -464,6 +491,8 @@ export default function Home() {
 
   const overallStyle = LEVEL_STYLE[result?.overallLevel] || LEVEL_STYLE.normal;
   const pattern = result?.pattern;
+  const usedKmeans = pattern?.cluster !== null && pattern?.cluster !== undefined;
+  const usedIforest = pattern?.anomalyIndex !== null && pattern?.anomalyIndex !== undefined;
 
   return (
     <>
@@ -588,11 +617,34 @@ export default function Home() {
                 <p className="text-[11px] text-slate-500 font-medium mt-2 ml-2">Upload the shoe&apos;s terminal log (lines like <code className="font-mono">FSR 1: 812</code>, <code className="font-mono">Shoe Temp: 22.3 C</code>) saved as .csv or .txt, one file per foot from the same session. The older <code className="font-mono">Time, P1_Toe, …</code> table also works.</p>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-2">Models to run <span className="normal-case tracking-normal text-slate-400 font-semibold">— choose one or more</span></label>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {modelList.map((m) => {
+                    const on = selectedModels.includes(m.id);
+                    return (
+                      <button key={m.id} type="button" disabled={!m.available} onClick={() => toggleModel(m.id)} aria-pressed={on}
+                        className={`text-left glass-input rounded-2xl p-4 border-2 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${on ? "border-teal-500 bg-white/80" : "border-transparent hover:border-teal-200"}`}>
+                        <div className="flex items-start gap-3">
+                          <span className={`mt-0.5 w-5 h-5 shrink-0 rounded-md border-2 flex items-center justify-center text-[11px] font-black ${on ? "bg-teal-600 border-teal-600 text-white" : "border-slate-300 bg-white"}`}>{on ? "✓" : ""}</span>
+                          <span className="min-w-0">
+                            <span className="block text-sm font-black text-slate-900">{m.name}</span>
+                            <span className="block text-[11px] text-slate-600 font-medium mt-0.5">{m.description}</span>
+                            {m.note && <span className={`block text-[10px] font-bold mt-1 ${m.isStarter ? "text-amber-700" : "text-slate-400"}`}>{m.note}</span>}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                {selectedModels.length === 0 && <p className="text-[11px] text-red-600 font-bold mt-2 ml-2">Select at least one model.</p>}
+              </div>
+
               {error && <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">{error}</div>}
 
               <div className="flex justify-end gap-4 pt-2">
                 <button onClick={() => setStep(0)} className="px-8 py-4 text-slate-600 font-bold hover:bg-white/80 rounded-2xl transition-all">Cancel</button>
-                <button disabled={!age || !weight || !left.csv || !right.csv} onClick={runAnalysis} className="px-10 py-4 bg-teal-600 hover:bg-teal-500 disabled:bg-slate-300 disabled:text-slate-400 text-white font-bold rounded-2xl shadow-xl transition-all">Execute Diagnostics &rarr;</button>
+                <button disabled={!age || !weight || !left.csv || !right.csv || selectedModels.length === 0} onClick={runAnalysis} className="px-10 py-4 bg-teal-600 hover:bg-teal-500 disabled:bg-slate-300 disabled:text-slate-400 text-white font-bold rounded-2xl shadow-xl transition-all">Execute Diagnostics &rarr;</button>
               </div>
             </div>
           </div>
@@ -626,7 +678,7 @@ export default function Home() {
               <div className="flex items-center gap-5">
                 <div className="hidden sm:block"><MadeInPecBadge className="" /></div>
                 <div>
-                  <h1 className="text-3xl font-black text-slate-900 tracking-tight">Sensor Pattern Assessment</h1>
+                  <h1 className="text-3xl font-black text-slate-900 tracking-tight">Foot Assessment</h1>
                   <p className="text-sm font-bold text-slate-600">Subject: {sessionID} • {gender}, {age} y • {weight} kg • {currentDate}</p>
                 </div>
               </div>
@@ -639,29 +691,33 @@ export default function Home() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
               <div className="lg:col-span-12 glass-card rounded-[3rem] p-8 md:p-10 flex flex-col md:flex-row items-center justify-between gap-8 overflow-hidden relative border-l-8 shadow-xl" style={{ borderLeftColor: overallStyle.ring }}>
                 <div className="relative z-10 min-w-0">
-                  <div className="flex items-center mb-2">
-                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Bilateral sensor pattern</p>
-                    <InfoTooltip title="Sensor pattern" desc="Your Southampton-trained model summarises the whole session (both feet) into 41 statistics and checks whether it looks like the sessions it was trained on (Isolation Forest). It is a pattern check, not an ulcer prediction." optimal="Typical" danger="Unusual" />
+                  <div className="flex flex-wrap items-center gap-2 mb-2">
+                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Result · models used:</p>
+                    {(result.modelsUsed || []).map((id) => (
+                      <span key={id} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider">{MODEL_SHORT[id] || id}</span>
+                    ))}
                   </div>
                   <h2 className={`text-4xl md:text-6xl font-black tracking-tighter ${overallStyle.text}`}>{result.overallStatus}</h2>
-                  <p className="text-sm font-semibold text-slate-600 mt-3 max-w-2xl">{pattern.clusterSummary}</p>
+                  {usedKmeans && <p className="text-sm font-semibold text-slate-600 mt-3 max-w-2xl">{pattern.clusterSummary}</p>}
                   <div className="flex flex-wrap items-center gap-2 mt-4">
-                    <span className={`px-3 py-1.5 rounded-full border text-[11px] font-black ${overallStyle.chip}`}>Group {pattern.cluster}</span>
-                    <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">🧠 {result.model?.name} · KMeans + Isolation Forest</span>
-                    <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">{pattern.featuresUsed}/{pattern.featuresUsed + pattern.featuresImputed} features measured</span>
+                    {usedKmeans && <span className={`px-3 py-1.5 rounded-full border text-[11px] font-black ${overallStyle.chip}`}>KMeans group {pattern.cluster}</span>}
+                    {pattern && <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">🧠 {result.model?.name}</span>}
+                    {pattern && <span className="px-3 py-1.5 rounded-full bg-white/80 border border-white text-[11px] font-bold text-slate-600">{pattern.featuresUsed}/{pattern.featuresUsed + pattern.featuresImputed} features measured</span>}
                     {!result.model?.calibrationConfirmed && (
                       <span className="px-3 py-1.5 rounded-full bg-amber-100 border border-amber-200 text-[11px] font-bold text-amber-800">FSR calibration not confirmed</span>
                     )}
                   </div>
                 </div>
                 <div className="flex items-center gap-6 relative z-10">
-                  <div className="text-center">
-                    <AnomalyGauge index={pattern.anomalyIndex} threshold={pattern.anomalyThreshold} level={result.overallLevel} />
-                    <div className="flex items-center justify-center mt-1">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Anomaly index</p>
-                      <InfoTooltip title="Anomaly index" desc="How isolated this session is compared with the training sessions (0-100). Above the limit marker the Isolation Forest calls it an anomaly." optimal={`below ${Math.round(pattern.anomalyThreshold)}`} danger={`above ${Math.round(pattern.anomalyThreshold)}`} />
+                  {usedIforest && (
+                    <div className="text-center">
+                      <AnomalyGauge index={pattern.anomalyIndex} threshold={pattern.anomalyThreshold} level={result.overallLevel} />
+                      <div className="flex items-center justify-center mt-1">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Anomaly index</p>
+                        <InfoTooltip title="Anomaly index (Isolation Forest)" desc="How isolated this session is compared with the training sessions (0-100). Above the limit marker the Isolation Forest calls it an anomaly." optimal={`below ${Math.round(pattern.anomalyThreshold)}`} danger={`above ${Math.round(pattern.anomalyThreshold)}`} />
+                      </div>
                     </div>
-                  </div>
+                  )}
                   {result.abs_deltaT !== null && result.abs_deltaT !== undefined && (
                     <div className="text-center">
                       <p className={`text-4xl font-black ${parseFloat(result.abs_deltaT) > 2.2 ? "text-red-500" : "text-orange-500"}`}>{result.abs_deltaT}°C</p>
@@ -674,44 +730,48 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="lg:col-span-7 glass-card rounded-[2.5rem] p-7 shadow-xl">
-                <div className="flex items-center mb-4">
-                  <p className="text-sm font-bold uppercase tracking-widest text-slate-500">What stands out</p>
-                  <InfoTooltip title="What stands out" desc="The measured statistics furthest from the training sessions' average, in standard deviations (σ). These drive the anomaly index." />
-                </div>
-                <ul className="space-y-3">
-                  {pattern.topDeviations.map((d) => {
-                    const w = Math.min(100, (Math.abs(d.z) / 4) * 100);
-                    return (
-                      <li key={d.feature} className="grid grid-cols-[1fr_auto] gap-3 items-center">
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-slate-800 truncate">{d.label}</p>
-                          <p className="text-[11px] text-slate-500 font-medium">measured {fmt(d.value, 2)} · training avg {fmt(d.trainingMean, 2)}</p>
-                          <div className="h-2 mt-1 rounded-full bg-slate-200/70 overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${w}%`, background: zoneColor(Math.abs(d.z)) }} />
+              {pattern && (
+                <div className="lg:col-span-7 glass-card rounded-[2.5rem] p-7 shadow-xl">
+                  <div className="flex items-center mb-4">
+                    <p className="text-sm font-bold uppercase tracking-widest text-slate-500">What stands out</p>
+                    <InfoTooltip title="What stands out" desc="The measured statistics furthest from your training sessions' average, in standard deviations (σ). These drive the anomaly index and the KMeans group." />
+                  </div>
+                  <ul className="space-y-3">
+                    {pattern.topDeviations.map((d) => {
+                      const w = Math.min(100, (Math.abs(d.z) / 4) * 100);
+                      return (
+                        <li key={d.feature} className="grid grid-cols-[1fr_auto] gap-3 items-center">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-800 truncate">{d.label}</p>
+                            <p className="text-[11px] text-slate-500 font-medium">measured {fmt(d.value, 2)} · training avg {fmt(d.trainingMean, 2)}</p>
+                            <div className="h-2 mt-1 rounded-full bg-slate-200/70 overflow-hidden">
+                              <div className="h-full rounded-full" style={{ width: `${w}%`, background: zoneColor(Math.abs(d.z)) }} />
+                            </div>
                           </div>
-                        </div>
-                        <span className="text-sm font-black text-slate-800 w-16 text-right">{d.z > 0 ? "+" : ""}{fmt(d.z, 1)}σ</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+                          <span className="text-sm font-black text-slate-800 w-16 text-right">{d.z > 0 ? "+" : ""}{fmt(d.z, 1)}σ</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
-              <div className="lg:col-span-5 glass-card rounded-[2.5rem] p-7 shadow-xl space-y-4">
-                <p className="text-sm font-bold uppercase tracking-widest text-slate-500">About this result</p>
-                <ul className="text-sm text-slate-700 font-medium space-y-2.5 list-disc pl-5">
-                  <li>Your model compares this session with the {pattern.featuresUsed + pattern.featuresImputed}-feature profile of its training sessions. <b>It does not predict future ulcers.</b></li>
-                  {pattern.unavailable?.length > 0 && (
-                    <li>Not measured ({pattern.featuresImputed} features, set to the training average):
-                      <ul className="list-[circle] pl-5 mt-1 text-slate-600">{pattern.unavailable.map((u) => <li key={u.reason}>{u.reason}</li>)}</ul>
-                    </li>
-                  )}
-                  {!result.model?.calibrationConfirmed && (
-                    <li className="text-amber-800">FSR readings are converted from raw ADC to {result.model?.forceUnit || "N"} with a placeholder factor. Calibrate the sensors for results you can rely on.</li>
-                  )}
-                </ul>
-              </div>
+              {pattern && (
+                <div className="lg:col-span-5 glass-card rounded-[2.5rem] p-7 shadow-xl space-y-4">
+                  <p className="text-sm font-bold uppercase tracking-widest text-slate-500">About this result</p>
+                  <ul className="text-sm text-slate-700 font-medium space-y-2.5 list-disc pl-5">
+                    <li>Your Southampton model ({[usedKmeans && "KMeans", usedIforest && "Isolation Forest"].filter(Boolean).join(" + ")}) compares this session with the {pattern.featuresUsed + pattern.featuresImputed}-feature profile of its training sessions. <b>It does not predict future ulcers.</b></li>
+                    {pattern.unavailable?.length > 0 && (
+                      <li>Not measured ({pattern.featuresImputed} features, set to the training average):
+                        <ul className="list-[circle] pl-5 mt-1 text-slate-600">{pattern.unavailable.map((u) => <li key={u.reason}>{u.reason}</li>)}</ul>
+                      </li>
+                    )}
+                    {!result.model?.calibrationConfirmed && (
+                      <li className="text-amber-800">FSR readings are converted from raw ADC to {result.model?.forceUnit || "N"} with a placeholder factor. Calibrate the sensors for results you can rely on.</li>
+                    )}
+                  </ul>
+                </div>
+              )}
 
               {result.risk && (
                 <div className="lg:col-span-12 glass-card rounded-[2.5rem] p-7 shadow-xl">

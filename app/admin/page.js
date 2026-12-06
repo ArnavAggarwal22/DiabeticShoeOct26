@@ -573,7 +573,7 @@ function Train({ api, schema, overview, onTrained }) {
 
   return (
     <div className="space-y-6">
-      <Card title="Train a new model" subtitle="All selected algorithms are cross-validated (grouped by patient); the best by macro-F1 is saved as a new version.">
+      <Card title="Train the ulcer risk classifier" subtitle="Each ticked algorithm is cross-validated (grouped by patient) and the best one by macro-F1 becomes the risk classifier used on the dashboard. Your Southampton models (KMeans + Isolation Forest) are pre-trained in Colab and are not retrained here.">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-3">
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Training data</p>
@@ -586,7 +586,8 @@ function Train({ api, schema, overview, onTrained }) {
           </div>
           <div className="space-y-4">
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">Candidate algorithms</p>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Algorithms to try for the risk classifier</p>
+              <p className="text-[11px] text-slate-500 mb-2">Training options only. Which models run on a prediction is chosen on the upload screen.</p>
               {Object.entries(schema.algorithms).map(([k, l]) => (
                 <label key={k} className="flex items-center gap-2 text-sm py-1">
                   <input type="checkbox" className="accent-teal-600" checked={algos.includes(k)} onChange={(e) => setAlgos(e.target.checked ? [...algos, k] : algos.filter((a) => a !== k))} />{l}

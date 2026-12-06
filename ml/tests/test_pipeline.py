@@ -197,3 +197,36 @@ def test_admin_full_workflow(client):
     assert client.delete(f"/admin/models/{boot['version']}", headers=H).status_code == 409
     report = client.get(f"/admin/models/{rep['version']}", headers=H).json()
     assert report["report"]["feature_importance"][0]["label"]
+
+
+def test_model_list_names_the_three_real_models(client):
+    models = {m["id"]: m for m in client.get("/models").json()}
+    assert set(models) == {"kmeans", "isolation_forest", "risk_classifier"}
+    assert "KMeans" in models["kmeans"]["name"] and "Isolation Forest" in models["isolation_forest"]["name"]
+    assert models["risk_classifier"]["available"] and "risk classifier" in models["risk_classifier"]["name"]
+
+
+@pytest.mark.parametrize("models, status, has_group, has_anomaly, has_risk", [
+    (["kmeans"], "Sensor-pattern group", True, False, False),
+    (["isolation_forest"], "Unusual sensor pattern", False, True, False),
+    (["risk_classifier"], "High ulcer risk", False, False, True),
+    (["kmeans", "risk_classifier"], "High ulcer risk", True, False, True),
+    (["kmeans", "isolation_forest", "risk_classifier"], "Unusual sensor pattern", True, True, True),
+])
+def test_predict_runs_only_selected_models(client, models, status, has_group, has_anomaly, has_risk):
+    d = demo_session("critical")
+    body = client.post("/predict", json={"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"],
+                                         "models": models}).json()
+    assert body["modelsUsed"] == models
+    assert body["overallStatus"].startswith(status)
+    pattern = body["pattern"] or {}
+    assert (pattern.get("cluster") is not None) == has_group
+    assert (pattern.get("anomalyIndex") is not None) == has_anomaly
+    assert (body["risk"] is not None) == has_risk
+
+
+def test_predict_rejects_empty_or_unknown_model_selection(client):
+    d = demo_session("healthy")
+    base = {"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]}
+    assert client.post("/predict", json={**base, "models": []}).status_code == 422
+    assert client.post("/predict", json={**base, "models": ["svm"]}).status_code == 422

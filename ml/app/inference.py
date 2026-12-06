@@ -213,12 +213,64 @@ def _risk_estimate(meta: dict, left, right, feats: dict) -> dict | None:
     return out
 
 
-def predict(meta: dict, left_csv: str, right_csv: str) -> dict:
+MODEL_IDS = ("kmeans", "isolation_forest", "risk_classifier")
+
+
+class ModelSelectionError(ValueError):
+    pass
+
+
+def available_models() -> list[dict]:
+    """The three models a prediction can run, with their real names (for the model checklist)."""
+    try:
+        cfg = pattern_model.load()["config"]
+        pattern_ok, pattern_note = True, cfg.get("name", "Southampton-trained model")
+    except Exception as e:  # noqa: BLE001
+        pattern_ok, pattern_note = False, str(e)
+    risk = {"id": "risk_classifier", "available": False, "name": "Ulcer risk classifier",
+            "description": "Low / moderate / high diabetic-foot-ulcer risk per foot.", "note": "No active model."}
+    try:
+        reg = load_active()["registry"]
+        algo = reg["algorithm"].replace("_", " ").title()
+        starter = reg["data_source"] == "synthetic-bootstrap"
+        risk.update(available=True, name=f"{algo} - ulcer risk classifier",
+                    note=("starter model trained on simulated data" if starter
+                          else f"trained on {reg['n_samples']} labelled feet ({reg['version']})"),
+                    isStarter=starter)
+    except NoModelError:
+        pass
+    return [
+        {"id": "kmeans", "available": pattern_ok, "name": "KMeans clustering (2 groups)",
+         "description": "Which of the 2 sensor-pattern groups the session resembles.",
+         "note": f"{pattern_note} - trained in Google Colab"},
+        {"id": "isolation_forest", "available": pattern_ok, "name": "Isolation Forest anomaly detector",
+         "description": "Whether the session's sensor pattern is typical or unusual (0-100 anomaly index).",
+         "note": f"{pattern_note} - trained in Google Colab"},
+        risk,
+    ]
+
+
+def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None = None) -> dict:
+    chosen = set(MODEL_IDS if models is None else models)  # None = all models
+    selected = [m for m in MODEL_IDS if m in chosen]
+    unknown = sorted(chosen - set(MODEL_IDS))
+    if unknown:
+        raise ModelSelectionError(f"Unknown model(s): {', '.join(unknown)}. Choose from: {', '.join(MODEL_IDS)}.")
+    if not selected:
+        raise ModelSelectionError("Select at least one model to run.")
     left, right = parse_sensor_csv(left_csv), parse_sensor_csv(right_csv)
     try:
         pattern = pattern_model.analyse(left, right)
     except pattern_model.PatternModelError as e:
         raise NoModelError(str(e)) from e
+    calibration = pattern["model"]
+    use_km, use_if = "kmeans" in selected, "isolation_forest" in selected
+    if not use_km:
+        pattern.update(cluster=None, clusterSummary=None, clusterDistances=None)
+    if not use_if:
+        pattern.update(sensorPattern=None, isAnomaly=None, anomalyIndex=None, anomalyThreshold=None)
+    if not (use_km or use_if):
+        pattern = None
     feats = session_features(meta, left, right)
     abs_dt = feats["abs_delta_t"]
 
@@ -251,21 +303,34 @@ def predict(meta: dict, left_csv: str, right_csv: str) -> dict:
                                     "foot warmer - an established early sign of inflammation. If it persists on two "
                                     "consecutive days, reduce activity and consult a clinician."})
 
-    if pattern["isAnomaly"]:
-        level, status = "anomaly", "Unusual sensor pattern"
-    elif pattern["anomalyIndex"] >= pattern["anomalyThreshold"] - 5:
-        level, status = "borderline", "Borderline sensor pattern"
+    risk = _risk_estimate(meta, left, right, feats) if "risk_classifier" in selected else None
+
+    # Headline: the anomaly detector if selected, else the risk classifier, else the KMeans group.
+    if use_if:
+        if pattern["isAnomaly"]:
+            level, status = "anomaly", "Unusual sensor pattern"
+        elif pattern["anomalyIndex"] >= pattern["anomalyThreshold"] - 5:
+            level, status = "borderline", "Borderline sensor pattern"
+        else:
+            level, status = "normal", "Typical sensor pattern"
+    elif risk:
+        worst = max((risk["left"]["riskLevel"].lower(), risk["right"]["riskLevel"].lower()), key=LABELS.index)
+        level = {"low": "normal", "moderate": "borderline", "high": "anomaly"}[worst]
+        status = f"{worst.capitalize()} ulcer risk"
+    elif use_km:
+        level, status = "normal", f"Sensor-pattern group {pattern['cluster']}"
     else:
-        level, status = "normal", "Typical sensor pattern"
+        raise NoModelError("The risk classifier is not available - train one from the admin page.")
     return {
         "overallLevel": level,
         "overallStatus": status,
+        "modelsUsed": [m for m in selected if m != "risk_classifier" or risk],
         "abs_deltaT": f"{abs_dt:.2f}" if has_dt else None,
         "pattern": pattern,
         "left": feet["left"],
         "right": feet["right"],
-        "risk": _risk_estimate(meta, left, right, feats),
+        "risk": risk,
         "clinicalFlags": flags,
         "warnings": warnings,
-        "model": pattern["model"],
+        "model": calibration,
     }
