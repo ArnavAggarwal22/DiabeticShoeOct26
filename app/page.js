@@ -225,7 +225,7 @@ const UploadTile = ({ side, name, info, onFile }) => {
   );
 };
 
-const FootCard = ({ title, data, risk, isLeft, forceUnit }) => {
+const FootCard = ({ title, data, risk, riskStarter, isLeft, forceUnit }) => {
   const s = data.sensors || {};
   const rawUnit = data.pressureUnit === "adc" ? "ADC" : data.pressureUnit;
   const tiles = [
@@ -243,17 +243,18 @@ const FootCard = ({ title, data, risk, isLeft, forceUnit }) => {
           <h3 className="text-2xl font-black text-slate-900 tracking-tight">{title}</h3>
           <p className="text-xs font-semibold text-slate-500">{data.readings} readings · {Math.round(data.durationS || 0)} s recorded</p>
         </div>
-        {risk ? (
-          <span className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest shadow-sm text-white ${(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).bg}`}>
-            {(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).label} · {risk.score}
-          </span>
-        ) : (
+        <div className="flex flex-col items-end gap-2">
+          {risk && (
+            <span className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest shadow-sm text-white ${(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).bg}`}>
+              {(RISK_STYLE[risk.riskLevel] || RISK_STYLE.LOW).label} · {risk.score}{riskStarter ? " · starter" : ""}
+            </span>
+          )}
           <div className="flex flex-wrap gap-1.5 justify-end">
             {[["FSR", s.pressure?.length], ["Temp", s.temperature], ["Humidity", s.humidity], ["Motion", s.motion]].map(([l, on]) => (
               <span key={l} className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${on ? "bg-white text-slate-700 border-slate-200" : "bg-slate-100/60 text-slate-400 border-transparent line-through"}`}>{l}</span>
             ))}
           </div>
-        )}
+        </div>
       </div>
 
       {data.allZero && (
@@ -309,18 +310,25 @@ const FootCard = ({ title, data, risk, isLeft, forceUnit }) => {
         <p className="text-sm text-slate-500 font-semibold glass-input rounded-2xl p-4">This shoe sent pressure (FSR) readings only — no temperature, humidity or motion sensors.</p>
       )}
 
-      {risk?.drivers?.length > 0 && (
+      {risk && (
         <div className="glass-input p-5 rounded-2xl mt-5">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3">Risk drivers (your trained model)</p>
+          <div className="flex items-center mb-3">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Ulcer risk estimate · {riskStarter ? "starter model (simulated data)" : "your trained model"}</p>
+            <InfoTooltip title="Ulcer risk estimate" desc="Low / moderate / high DFU risk for this foot from the trainable classifier (pressure, temperature, humidity, asymmetry and clinical history). Risk drivers show how much each measurement raises the score compared with a typical low-risk foot." optimal="Low (0-30)" danger="High (60-100)" />
+          </div>
           <ProbabilityBars probabilities={risk.probabilities} />
-          <ul className="space-y-2 mt-4">
-            {risk.drivers.map((d) => (
-              <li key={d.feature} className="flex justify-between gap-3 text-sm">
-                <span className="font-bold text-slate-800 truncate">{d.label}<span className="block text-[11px] text-slate-500 font-medium">{formatDriver(d)}</span></span>
-                <span className="font-black text-slate-700">+{d.impact}</span>
-              </li>
-            ))}
-          </ul>
+          {risk.drivers?.length > 0 ? (
+            <ul className="space-y-2 mt-4">
+              {risk.drivers.map((d) => (
+                <li key={d.feature} className="flex justify-between gap-3 text-sm">
+                  <span className="font-bold text-slate-800 truncate">{d.label}<span className="block text-[11px] text-slate-500 font-medium">{formatDriver(d)}</span></span>
+                  <span className="font-black text-slate-700">+{d.impact}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500 font-medium mt-3">No measurement is raising the risk: readings look typical of low-risk feet.</p>
+          )}
         </div>
       )}
     </div>
@@ -705,6 +713,46 @@ export default function Home() {
                 </ul>
               </div>
 
+              {result.risk && (
+                <div className="lg:col-span-12 glass-card rounded-[2.5rem] p-7 shadow-xl">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                    <div className="min-w-0">
+                      <div className="flex items-center mb-1">
+                        <p className="text-sm font-bold uppercase tracking-widest text-slate-500">Ulcer risk estimate</p>
+                        <InfoTooltip title="Ulcer risk estimate" desc="The trainable risk classifier predicts low / moderate / high diabetic-foot-ulcer risk per foot from pressure, temperature, humidity, left/right asymmetry and the clinical history entered on the profile page." optimal="Low" danger="High" />
+                      </div>
+                      <p className="text-sm font-semibold text-slate-600">
+                        {result.risk.model.algorithm.replaceAll("_", " ")} · {result.risk.model.version}
+                        {result.risk.model.metrics?.macro_f1 != null && <> · CV macro-F1 {(result.risk.model.metrics.macro_f1 * 100).toFixed(0)}%</>}
+                      </p>
+                      {result.risk.model.isStarter ? (
+                        <p className="mt-3 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-xl px-3 py-2 inline-block">
+                          Experimental: starter model trained on simulated patients, not real clinical outcomes. Train it on your labelled sessions in /admin to replace it.
+                        </p>
+                      ) : (
+                        <p className="mt-3 text-xs font-bold text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 inline-block">
+                          Trained on {result.risk.model.trainedOn} labelled feet from your own data.
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex gap-4 shrink-0">
+                      {["left", "right"].map((side) => {
+                        const r = result.risk[side];
+                        return (
+                          <div key={side} className="glass-input rounded-2xl px-6 py-4 text-center min-w-[9rem]">
+                            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{side} foot</p>
+                            <p className="text-3xl font-black text-slate-900 mt-1">{r.score}</p>
+                            <span className={`inline-block mt-1 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest text-white ${(RISK_STYLE[r.riskLevel] || RISK_STYLE.LOW).bg}`}>
+                              {(RISK_STYLE[r.riskLevel] || RISK_STYLE.LOW).label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {(result.clinicalFlags?.length > 0 || result.warnings?.length > 0) && (
                 <div className="lg:col-span-12 grid grid-cols-1 md:grid-cols-2 gap-4">
                   {result.clinicalFlags?.map((f, i) => (
@@ -722,8 +770,8 @@ export default function Home() {
                 </div>
               )}
 
-              <FootCard title="Left Foot" data={result.left} risk={result.risk?.left} isLeft forceUnit={result.model?.forceUnit || "N"} />
-              <FootCard title="Right Foot" data={result.right} risk={result.risk?.right} isLeft={false} forceUnit={result.model?.forceUnit || "N"} />
+              <FootCard title="Left Foot" data={result.left} risk={result.risk?.left} riskStarter={result.risk?.model?.isStarter} isLeft forceUnit={result.model?.forceUnit || "N"} />
+              <FootCard title="Right Foot" data={result.right} risk={result.risk?.right} riskStarter={result.risk?.model?.isStarter} isLeft={false} forceUnit={result.model?.forceUnit || "N"} />
 
               <p className="lg:col-span-12 text-center text-xs text-slate-500 font-semibold max-w-3xl mx-auto">
                 SmartSole is a screening aid, not a diagnosis. The sensor-pattern model flags sessions that differ from its training data; it does not predict ulcers. Results must be interpreted by a qualified clinician together with a physical foot examination.

@@ -187,17 +187,21 @@ def _foot_summary(log, side_code: str) -> dict:
 
 
 def _risk_estimate(meta: dict, left, right, feats: dict) -> dict | None:
-    """Per-foot DFU risk from the trainable classifier, shown only once it is trained on real labels."""
+    """Per-foot DFU risk (low / moderate / high) from the trainable classifier.
+
+    Always returned; `isStarter` marks the bundled model trained on simulated data so the
+    dashboard can label it as experimental until a model is trained on real labelled sessions."""
     try:
         art = load_active()
     except NoModelError:
         return None
     reg = art["registry"]
-    if reg["data_source"] == "synthetic-bootstrap" or art["feature_version"] != FEATURE_VERSION:
+    if art["feature_version"] != FEATURE_VERSION:
         return None
     model, classes = art["model"], art["classes"]
     out = {"model": {"version": reg["version"], "algorithm": reg["algorithm"], "dataSource": reg["data_source"],
-                     "trainedOn": reg["n_samples"], "metrics": reg["metrics"]}}
+                     "trainedOn": reg["n_samples"], "metrics": reg["metrics"],
+                     "isStarter": reg["data_source"] == "synthetic-bootstrap"}}
     for side in ("left", "right"):
         x = pd.DataFrame([feats[side]]).reindex(columns=art["features"]).astype(float)
         proba_c = _proba_full(model, x, classes)[0]

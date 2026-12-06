@@ -3,14 +3,30 @@
   "name": "Southampton-trained sensor pattern model",
   "description": "KMeans (2 groups) + Isolation Forest on 41 per-session statistics of bilateral insole force and temperature, trained in Google Colab.",
   "trained_with_sklearn": "1.6.1",
-  "force_sensors": { "Calc": "heel", "1stMet": "met", "5thMet": "mid", "GT": "toe" },
+  "force_sensors": {
+    "Calc": "heel",
+    "1stMet": "met",
+    "5thMet": "mid",
+    "GT": "toe"
+  },
   "force_calibration": {
     "unit": "N",
-    "adc": { "scale": 0.0244, "offset": 0.0 },
-    "kPa": { "scale": 1.0, "offset": 0.0 }
+    "adc": {
+      "scale": 0.0244,
+      "offset": 0.0
+    },
+    "kPa": {
+      "scale": 1.0,
+      "offset": 0.0
+    }
   },
-  "temperature": { "source": "none", "scale": 1.0, "offset": 0.0 },
+  "fsr_area_mm2": 170,
+  "temperature": {
+    "source": "none",
+    "scale": 1.0,
+    "offset": 0.0
+  },
   "std_ddof": 1,
   "calibration_confirmed": false,
-  "notes": "force = raw * scale + offset per input unit. 'adc' applies to the current firmware (FSR RAW ADC, 0-4095); 0.0244 maps full scale to ~100 N and is a placeholder until the FSRs are calibrated with known weights. temperature.source: none | skin | shoe | temp | skin_minus_ambient. 'none' leaves the 5-9 temperature features at the training average (neutral) because the training temperature scale (~12-18) does not match skin degrees C. Set calibration_confirmed to true once both are verified."
+  "notes": "force = raw * scale + offset per input unit. 'adc' applies to the current firmware (FSR RAW ADC, 0-4095); 0.0244 maps full scale to ~100 N and is a placeholder until the FSRs are calibrated with known weights. temperature.source: none | skin | shoe | temp | skin_minus_ambient. 'none' leaves the 5-9 temperature features at the training average (neutral) because the training temperature scale (~12-18) does not match skin degrees C. Set calibration_confirmed to true once both are verified. fsr_area_mm2 (active sensing area of one FSR; Interlink FSR 402 = 14.7 mm diameter ~ 170 mm2) converts force to pressure (kPa = N * 1000 / area) for the trainable risk classifier, which works in kPa."
 }

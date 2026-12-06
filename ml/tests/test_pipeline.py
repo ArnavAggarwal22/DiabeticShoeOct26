@@ -94,16 +94,19 @@ def test_starter_bundle_fallbacks(tmp_path, monkeypatch):
 
 
 def test_predict_demo_scenarios_are_ordered(client):
-    index, level = {}, {}
+    index, level, risk = {}, {}, {}
     for sc in ("healthy", "moderate", "critical"):
         d = demo_session(sc)
         r = client.post("/predict", json={"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]})
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["pattern"]["is_future_ulcer_prediction"] is False
-        assert body["risk"] is None  # the synthetic starter classifier is never shown
+        assert body["risk"]["model"]["isStarter"] is True  # shown, but flagged as the simulated-data starter
         index[sc], level[sc] = body["pattern"]["anomalyIndex"], body["overallLevel"]
+        risk[sc] = body["risk"]["left"]["score"]
     assert index["healthy"] < index["moderate"] < index["critical"]
+    # Raw ADC is converted to kPa for the classifier, so its risk follows the demos too.
+    assert risk["healthy"] < risk["moderate"] < risk["critical"]
     assert level["healthy"] == "normal" and level["critical"] == "anomaly"
     assert body["overallStatus"] == "Unusual sensor pattern"
     assert body["abs_deltaT"] is None  # left shoe has no temperature sensor -> no left/right delta

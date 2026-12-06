@@ -242,6 +242,18 @@ def analyse(left: ParsedLog, right: ParsedLog) -> dict:
     }
 
 
+def adc_to_kpa(values):
+    """Raw FSR ADC -> pressure in kPa (force from the ADC calibration / FSR sensing area).
+
+    The trainable risk classifier works in kPa (like the legacy firmware), so terminal-log ADC
+    values are converted with the same calibration file the pattern model uses."""
+    cfg = load()["config"]
+    cal = cfg["force_calibration"]["adc"]
+    area_mm2 = float(cfg.get("fsr_area_mm2", 170))
+    newtons = values * cal.get("scale", 1.0) + cal.get("offset", 0.0)
+    return (newtons * 1000.0 / area_mm2).clip(lower=0) if hasattr(newtons, "clip") else max(0.0, newtons * 1000.0 / area_mm2)
+
+
 def zone_peaks(log_: ParsedLog, side: str) -> dict:
     """Calibrated peak force per zone + how it compares with the training sessions (z-score)."""
     m = load()

@@ -166,18 +166,31 @@ def patient_features(meta: dict) -> dict[str, float]:
     }
 
 
+def _pressure_frame(log: ParsedLog) -> pd.DataFrame:
+    """Pressures in kPa. Terminal logs carry raw FSR ADC values, which are converted with the FSR
+    calibration (ml/models/southampton_config.json) so the classifier always sees kPa."""
+    if log.quality.get("pressure_unit") != "adc":
+        return log.df
+    from . import pattern_model  # local import: avoids a cycle at module load
+
+    df = log.df.copy()
+    df[ZONES] = pattern_model.adc_to_kpa(df[ZONES])
+    return df
+
+
 def session_features(meta: dict, left: ParsedLog, right: ParsedLog) -> dict[str, dict]:
     """Return {"left": features, "right": features, "summary": display values}."""
     weight = _f(meta.get("weight_kg"))
     weight = weight if math.isfinite(weight) else 70.0
-    fl, fr = foot_features(left.df, weight), foot_features(right.df, weight)
+    ldf, rdf = _pressure_frame(left), _pressure_frame(right)
+    fl, fr = foot_features(ldf, weight), foot_features(rdf, weight)
     abs_dt = abs(fl["t_mean"] - fr["t_mean"])
     pt = patient_features(meta)
 
     out = {}
     for side, df, f_this, other_df, f_other in (
-        ("left", left.df, fl, right.df, fr),
-        ("right", right.df, fr, left.df, fl),
+        ("left", ldf, fl, rdf, fr),
+        ("right", rdf, fr, ldf, fl),
     ):
         rules = rule_scores(df, weight, abs_dt)
         row = {**f_this, **bilateral_features(df, other_df, f_this, f_other), **pt}
