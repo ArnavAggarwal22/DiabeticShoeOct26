@@ -1,5 +1,5 @@
 {
-  "description": "OpenRouter models for the AI analysis, best first. Each request tries them in order and moves to the next model when one fails or returns an unusable answer. Ranked from December 2026 reasoning leaderboards (BenchLM, Noometry, LLM Stats); the lower half favours other providers so a single provider outage cannot stop the analysis. Edit this list to change the order. anthropic/claude-mythos-5.2 was removed: OpenRouter reports no routable endpoint for it on these accounts.",
+  "description": "OpenRouter models for the AI analysis, best first. Each request tries them in order and moves to the next model when one fails or returns an unusable answer. Ranked from December 2026 reasoning leaderboards (BenchLM, Noometry, LLM Stats); the lower half favours other providers so a single provider outage cannot stop the analysis. Edit this list to change the order. anthropic/claude-mythos-5.2 was removed: OpenRouter reports no routable endpoint for it on these accounts. Temperature 0 makes repeated analyses of the same session as consistent as possible.",
   "models": [
     "anthropic/claude-fable-5.2",
     "google/gemini-4-neon",
@@ -12,7 +12,7 @@
     "moonshotai/kimi-k3.1-pro",
     "z-ai/glm-5.4"
   ],
-  "temperature": 0.2,
+  "temperature": 0,
   "max_tokens": 4000,
   "reasoning_effort": "low",
   "request_timeout_s": 60,

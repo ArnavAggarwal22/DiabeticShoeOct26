@@ -247,7 +247,7 @@ def _call(model: str, key: str, payload: dict, settings: dict, timeout: float, m
         "model": model,
         "messages": [{"role": "system", "content": PROMPT},
                      {"role": "user", "content": "Analyse this SmartSole session:\n" + json.dumps(payload, ensure_ascii=False)}],
-        "temperature": settings.get("temperature", 0.2),
+        "temperature": settings.get("temperature", 0),  # 0 = most repeatable answers
         "max_tokens": max_tokens or settings.get("max_tokens", 4000),
     }
     if settings.get("reasoning_effort"):

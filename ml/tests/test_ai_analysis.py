@@ -136,3 +136,24 @@ def test_predict_with_ai_selected(client_factory, fake, session):
         assert c.post("/predict", json={**base, "models": ["ai_analysis"]}).status_code == 503
         listed = {m["id"]: m for m in c.get("/models").json()}
         assert listed["ai_analysis"]["available"] is True
+
+
+def test_requests_use_temperature_zero(monkeypatch, session):
+    """Repeatable answers: the shipped config sends temperature 0 to OpenRouter."""
+    sent = {}
+
+    class FakeResp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return ok()[1].encode()
+
+    def fake_urlopen(req, timeout=None):
+        sent.update(json.loads(req.data))
+        return FakeResp()
+    monkeypatch.setenv("OPENROUTER_API_KEYS", "k1")
+    monkeypatch.setattr(ai_analysis.urllib.request, "urlopen", fake_urlopen)
+    ai_analysis._key_state.update(current=0, since=0.0, dead={})
+    ai_analysis._model_skip.clear()
+    ai_analysis.analyse(*session)
+    assert sent["temperature"] == 0 and ai_analysis.load_settings()["temperature"] == 0
