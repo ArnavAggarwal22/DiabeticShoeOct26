@@ -173,6 +173,11 @@ def normalise_meta(raw: dict[str, Any], strict: bool = True) -> dict:
                     v = False
                 else:
                     raise ValueError
+            elif f["kind"] == "choice":
+                v = str(v).strip().lower()
+                if v not in f["options"]:
+                    errors.append(f"'{f['label']}' must be one of: {', '.join(f['options'])}.")
+                    v = None
             elif f["kind"] == "sex":
                 s = str(v).lower()
                 v = "Male" if s in {"m", "male"} else "Female" if s in {"f", "female"} else None
@@ -229,6 +234,8 @@ class PredictRequest(BaseModel):
     right_csv: str = ""
     # Which models to run: any of "kmeans", "isolation_forest", "risk_classifier" (default: all).
     models: list[str] | None = None
+    # What the patient was doing: "sitting" | "standing" | "walking" (default: detected from the data).
+    activity: str | None = None
 
 
 @app.get("/")
@@ -256,9 +263,9 @@ def health():
 
 @app.post("/predict")
 def predict(req: PredictRequest):
-    meta = normalise_meta(req.meta)
+    meta = normalise_meta({**req.meta, **({"activity": req.activity} if req.activity else {})})
     try:
-        result = inference.predict(meta, req.left_csv, req.right_csv, req.models)
+        result = inference.predict(meta, req.left_csv, req.right_csv, req.models, meta.get("activity"))
     except (SensorParseError, inference.ModelSelectionError) as e:
         raise HTTPException(422, detail=str(e)) from e
     except inference.NoModelError as e:
@@ -271,6 +278,7 @@ def predict(req: PredictRequest):
         log_result = {"overallLevel": result["overallLevel"], "overallStatus": result["overallStatus"],
                       "modelsUsed": result["modelsUsed"], "sensorPattern": pat.get("sensorPattern"),
                       "anomalyIndex": pat.get("anomalyIndex"), "cluster": pat.get("cluster"),
+                      "activity": result["activity"]["used"],
                       "abs_deltaT": result["abs_deltaT"]}
         if result["risk"]:
             for side in ("left", "right"):

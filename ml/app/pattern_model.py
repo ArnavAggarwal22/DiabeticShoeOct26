@@ -42,7 +42,7 @@ STAT_NAMES = {"Mean": "average", "Std": "variability", "Min": "minimum", "Max": 
 SIDE_NAMES = {"L": "Left", "R": "Right"}
 
 _lock = threading.Lock()
-_cache: dict | None = None
+_cache: dict[str, dict] = {}  # model file name -> loaded model
 
 
 class PatternModelError(RuntimeError):
@@ -89,13 +89,29 @@ def _describe_clusters(km, scaler, cols: list[str]) -> list[dict]:
     return out
 
 
-def load() -> dict:
-    global _cache
+ACTIVITIES = ("sitting", "standing", "walking")
+
+
+def resolve_model_file(activity: str | None) -> tuple[str, bool]:
+    """(model file, is_activity_specific). A per-activity file listed under `activity_models` in the
+    config is used when it exists; otherwise the general model (`model_file`)."""
+    cfg = load_config()
+    specific = (cfg.get("activity_models") or {}).get(activity) if activity else None
+    if specific and (CONFIG_PATH.parent / specific).exists():
+        return specific, True
+    if specific:
+        log.warning("Activity model %s for '%s' not found; using the general model.", specific, activity)
+    return os.getenv("PATTERN_MODEL_PATH") or cfg["model_file"], False
+
+
+def load(activity: str | None = None) -> dict:
+    """Load (and cache) the pattern model for an activity, falling back to the general model."""
+    name, specific = resolve_model_file(activity)
     with _lock:
-        if _cache is not None:
-            return _cache
+        if name in _cache:
+            return {**_cache[name], "activity": activity, "activity_specific": specific}
         cfg = load_config()
-        path = Path(os.getenv("PATTERN_MODEL_PATH", CONFIG_PATH.parent / cfg["model_file"]))
+        path = Path(name) if os.path.isabs(name) else CONFIG_PATH.parent / name
         if not path.exists():
             raise PatternModelError(f"Pattern model file not found: {path.name}")
         obj = safe_load(path)
@@ -107,8 +123,9 @@ def load() -> dict:
         if bad:
             raise PatternModelError(f"Unrecognised feature names in pattern model: {bad[:5]}")
         sc = obj["scaler"]
-        _cache = {
+        entry = {
             **obj,
+            "file": path.name,
             "feature_columns": cols,
             "config": cfg,
             "train_mean": dict(zip(cols, map(float, sc.mean_))),
@@ -117,15 +134,15 @@ def load() -> dict:
             "threshold": float(-obj["isolation_forest"].offset_) * 100,
             "trained_with": getattr(sc, "_sklearn_version", cfg.get("trained_with_sklearn")),
         }
+        _cache[name] = entry
         log.info("Loaded pattern model %s (%d features, trained with scikit-learn %s, running %s).",
-                 path.name, len(cols), _cache["trained_with"], sklearn.__version__)
-        return _cache
+                 path.name, len(cols), entry["trained_with"], sklearn.__version__)
+        return {**entry, "activity": activity, "activity_specific": specific}
 
 
 def reload() -> None:
-    global _cache
     with _lock:
-        _cache = None
+        _cache.clear()
 
 
 # --- features ------------------------------------------------------------------------------
@@ -190,8 +207,8 @@ def _round(v, nd=3):
     return None if v is None or not math.isfinite(v) else round(float(v), nd)
 
 
-def analyse(left: ParsedLog, right: ParsedLog) -> dict:
-    m = load()
+def analyse(left: ParsedLog, right: ParsedLog, activity: str | None = None) -> dict:
+    m = load(activity)
     cols = m["feature_columns"]
     values, missing = build_features(left, right, m)
 
@@ -239,6 +256,12 @@ def analyse(left: ParsedLog, right: ParsedLog) -> dict:
         "featuresImputed": int(fill.sum()),
         "unavailable": unavailable,
         "is_future_ulcer_prediction": False,
+        "activity": activity,
+        "activityModel": {
+            "file": m["file"], "specific": m["activity_specific"],
+            "note": (f"{activity}-specific model" if m["activity_specific"] else
+                     (f"general model (no {activity}-specific model added yet)" if activity else "general model")),
+        },
     }
 
 

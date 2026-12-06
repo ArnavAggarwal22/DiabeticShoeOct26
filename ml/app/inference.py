@@ -9,6 +9,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from . import activity as activity_mod
 from . import pattern_model, storage
 from .features import FEATURE_VERSION, HIGH_PRESSURE_KPA, session_features
 from .parsing import SensorParseError, parse_sensor_csv
@@ -263,7 +264,8 @@ def available_models() -> list[dict]:
     ]
 
 
-def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None = None) -> dict:
+def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None = None,
+            activity: str | None = None) -> dict:
     chosen = set(MODEL_IDS if models is None else models)  # None = all models
     selected = [m for m in MODEL_IDS if m in chosen]
     unknown = sorted(chosen - set(MODEL_IDS))
@@ -271,12 +273,17 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
         raise ModelSelectionError(f"Unknown model(s): {', '.join(unknown)}. Choose from: {', '.join(MODEL_IDS)}.")
     if not selected:
         raise ModelSelectionError("Select at least one model to run.")
+    if activity is not None and activity not in activity_mod.ACTIVITIES:
+        raise ModelSelectionError(f"Unknown activity '{activity}'. Choose from: {', '.join(activity_mod.ACTIVITIES)}.")
     left, right = parse_pair(left_csv, right_csv)
+    detected = activity_mod.detect(left, right)
+    used_activity = activity or detected["activity"]  # no selection -> use what the data shows
     try:
-        pattern = pattern_model.analyse(left, right)
+        pattern = pattern_model.analyse(left, right, used_activity)
     except pattern_model.PatternModelError as e:
         raise NoModelError(str(e)) from e
     calibration = pattern["model"]
+    activity_model = pattern["activityModel"]
     use_km, use_if = "kmeans" in selected, "isolation_forest" in selected
     if not use_km:
         pattern.update(cluster=None, clusterSummary=None, clusterDistances=None)
@@ -308,6 +315,9 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
                           "message": f"{side.capitalize()} shoe: in-shoe humidity above 75% for "
                                      f"{rh_frac * 100:.0f}% of the recording (skin maceration risk)."})
 
+    if activity and activity != detected["activity"] and detected["confidence"] != "low":
+        warnings.insert(0, f"You selected {activity}, but the recording looks like {detected['activity']} "
+                           f"({detected['reason']}). Check the selection: it decides which activity model is used.")
     ls, rs = left.quality.get("sensors", {}), right.quality.get("sensors", {})
     if (ls.get("temperature") or ls.get("motion")) and not (rs.get("temperature") or rs.get("motion")):
         warnings.insert(0, "The left file has temperature/motion readings but the right file has none. On this hardware "
@@ -343,6 +353,7 @@ def predict(meta: dict, left_csv: str, right_csv: str, models: list[str] | None 
         "overallLevel": level,
         "overallStatus": status,
         "modelsUsed": [m for m in selected if m != "risk_classifier" or risk],
+        "activity": {"selected": activity, "detected": detected, "used": used_activity, "model": activity_model},
         "abs_deltaT": f"{abs_dt:.2f}" if has_dt else None,
         "pattern": pattern,
         "left": feet["left"],

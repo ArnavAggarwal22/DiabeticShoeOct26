@@ -245,6 +245,11 @@ function ClinicalInputs({ schema, meta, setMeta }) {
         <Field key={f.key} label={`${f.label}${f.unit ? ` (${f.unit})` : ""}${f.required ? " *" : ""}`}>
           {f.kind === "number" ? (
             <input type="number" step="any" className={inputCls} value={meta[f.key] ?? ""} onChange={(e) => setMeta({ ...meta, [f.key]: e.target.value })} />
+          ) : f.kind === "choice" ? (
+            <select className={inputCls} value={meta[f.key] ?? ""} onChange={(e) => setMeta({ ...meta, [f.key]: e.target.value || null })}>
+              <option value="">—</option>
+              {f.options.map((o) => <option key={o} value={o}>{o[0].toUpperCase() + o.slice(1)}</option>)}
+            </select>
           ) : f.kind === "sex" ? (
             <select className={inputCls} value={meta[f.key] ?? ""} onChange={(e) => setMeta({ ...meta, [f.key]: e.target.value })}>
               <option value="">—</option><option>Male</option><option>Female</option>

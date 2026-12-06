@@ -83,6 +83,15 @@ scikit-learn version reproduces the Colab-trained (1.6.1) model exactly.
 
 To use a newly trained Colab model, replace `southampton.joblib` (same dict layout) and push.
 
+**Activity (sitting / standing / walking).** Each prediction records what the patient was doing; the
+upload screen asks for it, and `activity` can also be sent to `POST /predict`. To use a model trained only on
+that activity, put its file in `ml/models` and list it under `activity_models` in
+`southampton_config.json`, for example `"walking": "southampton_walking.joblib"`. Activities without a file
+fall back to the general model, and the result says which one ran. The activity is also detected from the
+data (`ml/app/activity.py`): the step counter, heel/forefoot load shift and overall load. If the selection
+disagrees with the detected activity, the dashboard shows a warning. The activity is saved with
+predictions and admin sessions, so future training data is labelled by activity.
+
 ## The ML backend (trainable risk classifier)
 
 ### Pipeline

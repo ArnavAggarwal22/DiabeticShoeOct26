@@ -117,7 +117,7 @@ LIST_COLS = ("id, patient_id, created_at, recorded_on, meta, left_label, right_l
 
 def list_sessions() -> list[dict]:
     with connect() as c:
-        rows = c.execute(f"SELECT {LIST_COLS} FROM sessions ORDER BY created_at DESC").fetchall()
+        rows = c.execute(f"SELECT {LIST_COLS} FROM sessions ORDER BY created_at DESC, rowid DESC").fetchall()
     return [_row(r) for r in rows]
 
 
@@ -219,7 +219,7 @@ def log_prediction(*, model_version, meta, left_csv, right_csv, result) -> str:
 def list_predictions(limit: int = 200) -> list[dict]:
     with connect() as c:
         rows = c.execute("SELECT id, created_at, model_version, meta, result, promoted_session_id FROM predictions "
-                         "ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+                         "ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
     return [_row(r) for r in rows]
 
 

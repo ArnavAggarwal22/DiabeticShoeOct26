@@ -282,3 +282,17 @@ def test_example_log_templates_use_terminal_format(client):
         text = client.get(f"/admin/templates/{name}", headers=H).text
         assert "===== SMART SHOE =====" in text and "FSR 1:" in text
     assert "Shoe Temp:" in client.get("/admin/templates/sensor_log_right.csv", headers=H).text
+
+
+def test_activity_selection_routing_warning_and_storage(client):
+    base = {"meta": {"age": 58, "sex": "Male", "weight_kg": 76},
+            "left_csv": _read_sample("left_walking_normal.txt"), "right_csv": _read_sample("right_walking_normal.txt")}
+    auto = client.post("/predict", json=base).json()
+    assert auto["activity"]["selected"] is None and auto["activity"]["used"] == "walking"      # detected
+    ok = client.post("/predict", json={**base, "activity": "walking"}).json()
+    assert ok["activity"]["used"] == "walking" and not any("You selected" in w for w in ok["warnings"])
+    wrong = client.post("/predict", json={**base, "activity": "Standing"}).json()             # case-insensitive
+    assert wrong["activity"]["used"] == "standing"
+    assert any("You selected standing, but the recording looks like walking" in w for w in wrong["warnings"])
+    assert client.post("/predict", json={**base, "activity": "jogging"}).status_code == 422
+    assert client.get("/admin/predictions", headers=H).json()[0]["result"]["activity"] == "standing"

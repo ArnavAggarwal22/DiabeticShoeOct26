@@ -64,6 +64,11 @@ const DEFAULT_MODELS = [
   { id: "risk_classifier", name: "Ulcer risk classifier", description: "Low / moderate / high diabetic-foot-ulcer risk per foot.", note: "", available: true },
 ];
 const MODEL_PREF_KEY = "smartsole_models";
+const ACTIVITY_OPTIONS = [
+  ["sitting", "Sitting", "🪑", "Seated, feet resting"],
+  ["standing", "Standing", "🧍", "Upright, not walking"],
+  ["walking", "Walking", "🚶", "Normal walking"],
+];
 const MODEL_SHORT = { kmeans: "KMeans", isolation_forest: "Isolation Forest", risk_classifier: "Risk classifier" };
 
 const readFile = (file) =>
@@ -366,6 +371,7 @@ export default function Home() {
 
   const [sessionID, setSessionID] = useState("---");
   const [currentDate, setCurrentDate] = useState("---");
+  const [activity, setActivity] = useState("");
   const [modelList, setModelList] = useState(DEFAULT_MODELS);
   const [selectedModels, setSelectedModels] = useState(DEFAULT_MODELS.map((m) => m.id));
   const requestRef = useRef(null);
@@ -415,7 +421,7 @@ export default function Home() {
       clear();
       return setError(`${side} shoe: "${file.name}" is empty. Choose the log saved from the phone terminal app.`);
     }
-    if (csv.startsWith("PK") || csv.slice(0, 2000).includes(" ")) {
+    if (csv.startsWith("PK") || csv.slice(0, 2000).includes("\u0000")) {
       clear();
       return setError(`${side} shoe: "${file.name}" is a binary file (e.g. an Excel workbook). Save or export it as .csv or .txt.`);
     }
@@ -439,6 +445,7 @@ export default function Home() {
         prior_ulcer: d.meta.prior_ulcer, prior_amputation: d.meta.prior_amputation,
       });
       setShowClinical(true);
+      setActivity("walking"); // the demo recordings are walking sessions
       setLeft({ csv: d.left_csv, name: `left_${scenario}.csv`, info: describe(d.left_csv) });
       setRight({ csv: d.right_csv, name: `right_${scenario}.csv`, info: describe(d.right_csv) });
     } catch (e) {
@@ -457,7 +464,7 @@ export default function Home() {
     const meta = { age, sex: gender, weight_kg: weight };
     for (const [k, v] of Object.entries(clinical)) if (v !== undefined && v !== "") meta[k] = v;
     requestRef.current = (async () => {
-      const { body, gzipped } = await encodeUpload({ meta, left_csv: left.csv, right_csv: right.csv, models: selectedModels });
+      const { body, gzipped } = await encodeUpload({ meta, left_csv: left.csv, right_csv: right.csv, models: selectedModels, activity });
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(gzipped ? { "Content-Encoding": "gzip" } : {}) },
@@ -636,6 +643,21 @@ export default function Home() {
               </div>
 
               <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-2">Activity during recording <span className="normal-case tracking-normal text-slate-400 font-semibold">— what was the patient doing?</span></label>
+                <div className="grid grid-cols-3 gap-3">
+                  {ACTIVITY_OPTIONS.map(([key, label, icon, hint]) => (
+                    <button key={key} type="button" onClick={() => setActivity(key)} aria-pressed={activity === key}
+                      className={`glass-input rounded-2xl p-4 border-2 text-left transition-all ${activity === key ? "border-teal-500 bg-white/80" : "border-transparent hover:border-teal-200"}`}>
+                      <span className="text-2xl">{icon}</span>
+                      <span className="block text-sm font-black text-slate-900 mt-1">{label}</span>
+                      <span className="block text-[11px] text-slate-500 font-medium">{hint}</span>
+                    </button>
+                  ))}
+                </div>
+                {!activity && <p className="text-[11px] text-slate-500 font-semibold mt-2 ml-2">Choose one. Your model can use a separate version per activity, and the data is double-checked after upload.</p>}
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2 ml-2">Models to run <span className="normal-case tracking-normal text-slate-400 font-semibold">— choose one or more</span></label>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {modelList.map((m) => {
@@ -662,7 +684,7 @@ export default function Home() {
 
               <div className="flex justify-end gap-4 pt-2">
                 <button onClick={() => setStep(0)} className="px-8 py-4 text-slate-600 font-bold hover:bg-white/80 rounded-2xl transition-all">Cancel</button>
-                <button disabled={!age || !weight || !left.csv || !right.csv || selectedModels.length === 0} onClick={runAnalysis} className="px-10 py-4 bg-teal-600 hover:bg-teal-500 disabled:bg-slate-300 disabled:text-slate-400 text-white font-bold rounded-2xl shadow-xl transition-all">Execute Diagnostics &rarr;</button>
+                <button disabled={!age || !weight || !left.csv || !right.csv || !activity || selectedModels.length === 0} onClick={runAnalysis} className="px-10 py-4 bg-teal-600 hover:bg-teal-500 disabled:bg-slate-300 disabled:text-slate-400 text-white font-bold rounded-2xl shadow-xl transition-all">Execute Diagnostics &rarr;</button>
               </div>
             </div>
           </div>
@@ -714,7 +736,19 @@ export default function Home() {
                     {(result.modelsUsed || []).map((id) => (
                       <span key={id} className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider">{MODEL_SHORT[id] || id}</span>
                     ))}
+                    {result.activity && (
+                      <span title={result.activity.model?.note} className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border ${result.activity.selected && result.activity.selected !== result.activity.detected?.activity ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-white text-slate-700 border-slate-200"}`}>
+                        {(ACTIVITY_OPTIONS.find(([k]) => k === result.activity.used) || [])[2]} {result.activity.used}
+                      </span>
+                    )}
                   </div>
+                  {result.activity && (
+                    <p className="text-[11px] font-semibold text-slate-500 mb-1">
+                      Activity: <b className="text-slate-700">{result.activity.used}</b>{result.activity.selected ? " (selected)" : " (detected)"}
+                      {" · data looks like "}<b className="text-slate-700">{result.activity.detected?.activity}</b> ({result.activity.detected?.reason})
+                      {" · "}{result.activity.model?.note}
+                    </p>
+                  )}
                   <h2 className={`text-4xl md:text-6xl font-black tracking-tighter ${overallStyle.text}`}>{result.overallStatus}</h2>
                   {usedKmeans && <p className="text-sm font-semibold text-slate-600 mt-3 max-w-2xl">{pattern.clusterSummary}</p>}
                   <div className="flex flex-wrap items-center gap-2 mt-4">

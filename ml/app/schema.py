@@ -17,6 +17,9 @@ OVERALL_STATUS = {
 
 # kind: number | bool | sex. "required" fields must be present for training and prediction.
 CLINICAL_FIELDS = [
+    {"key": "activity", "label": "Activity during recording", "kind": "choice", "required": False,
+     "options": ["sitting", "standing", "walking"],
+     "help": "What the patient was doing while the shoes recorded. Picks the activity-specific pattern model."},
     {"key": "age", "label": "Age", "kind": "number", "unit": "years", "required": True, "min": 1, "max": 120,
      "help": "Patient age at the time of recording."},
     {"key": "sex", "label": "Sex", "kind": "sex", "required": True,

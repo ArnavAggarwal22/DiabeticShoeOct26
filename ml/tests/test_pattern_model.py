@@ -240,3 +240,38 @@ def test_midnight_rollover_keeps_the_real_duration():
         lines += [f"{t} ===== SMART SHOE =====", *(f"{t} FSR {i}: {100 * i + k}" for i in range(1, 5)), f"{t} -----------"]
     q = parse_sensor_csv("\n".join(lines)).quality
     assert q["has_time_column"] and abs(q["duration_s"] - 27) < 1e-6
+
+
+# --- activity (sitting / standing / walking) -------------------------------------------------
+
+def _still_logs(level):
+    """Left (FSR only) + right (with sensors) logs of a person standing or sitting still."""
+    from app.synthetic import _terminal_log
+    rng = np.random.default_rng(3)
+    n = 40
+    fsr = {k: np.clip(np.round(v * level + rng.normal(0, 20, n)), 0, 4095) for k, v in zip((1, 2, 3, 4), (500, 900, 1100, 300))}
+    extras = {"skin": np.full(n, 31.0), "shoe": np.full(n, 27.0), "rh": np.full(n, 50.0), "ambient": np.full(n, 26.5),
+              "imu": rng.normal(0, .02, (n, 6)), "accel": np.full(n, 1.0), "steps": np.full(n, 12)}
+    return parse_sensor_csv(_terminal_log(fsr, None, 0)), parse_sensor_csv(_terminal_log(fsr, extras, 0))
+
+
+def test_activity_is_detected_from_the_data():
+    from app.activity import detect
+    walk = detect(parse_sensor_csv(_sample("left_walking_normal.txt")), parse_sensor_csv(_sample("right_walking_normal.txt")))
+    assert walk["activity"] == "walking" and walk["confidence"] == "high"  # step counter
+    left_only = parse_sensor_csv(_sample("left_walking_normal.txt"))
+    assert detect(left_only, left_only)["activity"] == "walking"           # no step counter: heel/forefoot shift
+    assert detect(*_still_logs(1.0))["activity"] == "standing"
+    assert detect(*_still_logs(0.05))["activity"] == "sitting"
+
+
+def test_activity_specific_model_is_used_when_configured(monkeypatch):
+    left, right = parse_sensor_csv(_sample("left_walking_normal.txt")), parse_sensor_csv(_sample("right_walking_normal.txt"))
+    general = pattern_model.analyse(left, right, "walking")
+    assert general["activityModel"]["specific"] is False and "no walking-specific" in general["activityModel"]["note"]
+    cfg = pattern_model.load_config()
+    cfg["activity_models"] = {"walking": cfg["model_file"]}  # pretend a walking model was added
+    monkeypatch.setattr(pattern_model, "load_config", lambda: cfg)
+    walking = pattern_model.analyse(left, right, "walking")
+    assert walking["activityModel"] == {"file": cfg["model_file"], "specific": True, "note": "walking-specific model"}
+    assert pattern_model.analyse(left, right, "sitting")["activityModel"]["specific"] is False  # others still general
