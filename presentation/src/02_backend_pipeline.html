@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .step { position: absolute; top: 175px; width: 238px; height: 520px; }
+  .num { width: 44px; height: 44px; border-radius: 14px; background: #0d9488; color: #fff; font-weight: 800; font-size: 22px; display: flex; align-items: center; justify-content: center; margin-bottom: 10px; }
+</style></head><body><div class="slide">
+  <h1>Backend: <span class="accent">how one analysis is processed</span></h1>
+  <p class="sub">What the ML service does between "Execute Diagnostics" and the result (typically 1–3 s; up to ~1 min with AI)</p>
+
+  <div class="step" style="left:56px"><div class="card teal" style="height:100%">
+    <div class="num">1</div><h3>Receive</h3>
+    <ul><li>Left + right shoe logs (gzip-compressed)</li><li>Patient profile (age, sex, weight, optional history)</li><li>Activity: sitting / standing / walking</li><li>Models to run (any of 4)</li></ul>
+  </div></div>
+
+  <div class="step" style="left:312px"><div class="card blue" style="height:100%">
+    <div class="num">2</div><h3>Parse &amp; clean</h3>
+    <ul><li>Reads every <code>Label: value</code> line; groups lines into readings</li><li>Handles .txt and CSV exports, missing timestamps, midnight rollover, decimal commas</li><li>Ignores sensor errors: −127 °C probe, humidity &gt;100 %, ADC &gt;4095</li></ul>
+  </div></div>
+
+  <div class="step" style="left:568px"><div class="card amber" style="height:100%">
+    <div class="num">3</div><h3>Check</h3>
+    <ul><li>Data-quality warnings (short recording, all-zero sensors, swapped files)</li><li><b>Activity detection</b> from step rate, heel ↔ forefoot load shift and overall load</li><li>Warns if the selected activity disagrees</li></ul>
+  </div></div>
+
+  <div class="step" style="left:824px"><div class="card indigo" style="height:100%">
+    <div class="num">4</div><h3>Features</h3>
+    <ul><li><b>41 session statistics</b> (mean, std, min, max, range per sensor and foot) for the Southampton model</li><li>~80 features per foot for the risk classifier (pressures in kPa, gait, temperature, humidity, asymmetry, history)</li><li>Compact summary for the AI</li></ul>
+  </div></div>
+
+  <div class="step" style="left:1080px"><div class="card dark" style="height:100%">
+    <div class="num">5</div><h3 style="color:#fff">Models</h3>
+    <ul><li><b style="color:#fff">KMeans</b>: sensor-pattern group</li><li><b style="color:#fff">Isolation Forest</b>: typical vs unusual (0–100 index)</li><li><b style="color:#fff">Risk classifier</b>: low / moderate / high per foot</li><li><b style="color:#fff">AI analysis</b>: LLM assessment via OpenRouter</li></ul>
+  </div></div>
+
+  <div class="step" style="left:1336px;width:208px"><div class="card rose" style="height:100%">
+    <div class="num">6</div><h3>Results</h3>
+    <ul><li>Headline verdict</li><li>Per-foot details</li><li>Clinical alerts (ΔT &gt; 2.2 °C, humidity &gt; 75 %, no load)</li><li>Saved to the prediction log</li></ul>
+  </div></div>
+
+  <svg class="arrows" viewBox="0 0 1600 900"><defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14 z" fill="#0d9488"/></marker></defs>
+    <g stroke="#0d9488" stroke-width="4" fill="none" marker-end="url(#a)">
+      <line x1="296" y1="435" x2="310" y2="435"/><line x1="552" y1="435" x2="566" y2="435"/><line x1="808" y1="435" x2="822" y2="435"/>
+      <line x1="1064" y1="435" x2="1078" y2="435"/><line x1="1320" y1="435" x2="1334" y2="435"/></g></svg>
+
+  <div class="abs" style="left:56px;top:720px;right:56px"><div class="card" style="padding:14px 20px">
+    <p><b>Built-in safety nets:</b> the server answers immediately on start-up (pre-trained starter model shipped in the repo) · training runs as a background job · uploads up to ~40 MB of raw logs · every bug found in testing is covered by one of <b>58 automated tests</b>.</p>
+  </div></div>
+  <div class="footer"><span>SmartSole · ML service (Python, FastAPI)</span><span>Screening aid, not a diagnosis</span></div>
+</div></body></html>

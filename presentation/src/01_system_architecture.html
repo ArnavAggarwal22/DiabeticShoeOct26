@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .col { position: absolute; top: 170px; width: 260px; }
+  .c1 { left: 56px; } .c2 { left: 366px; } .c3 { left: 676px; width: 330px; } .c4 { left: 1056px; width: 290px; } .c5 { left: 1396px; width: 148px; }
+  .bottom { position: absolute; top: 640px; }
+</style></head><body><div class="slide">
+  <h1>System architecture: <span class="accent">from shoe to result</span></h1>
+  <p class="sub">Two instrumented shoes → phone → web app (frontend) → ML service (backend) → results on the dashboard</p>
+
+  <div class="col c1"><div class="card teal" style="height:430px">
+    <span class="tag">1 · Hardware</span><h3>Smart shoes</h3>
+    <p style="font-weight:700;margin-top:6px">Left shoe</p>
+    <ul><li>4 FSR pressure sensors (toe, 1st metatarsal, heel, midfoot)</li></ul>
+    <p style="font-weight:700;margin-top:8px">Right shoe</p>
+    <ul><li>4 FSR pressure sensors</li><li>IR skin temperature</li><li>In-shoe temperature &amp; humidity</li><li>Motion (accelerometer, gyroscope) &amp; step count</li></ul>
+    <p style="margin-top:8px">One reading every ~3 s</p>
+  </div></div>
+
+  <div class="col c2"><div class="card blue" style="height:430px">
+    <span class="tag">2 · Capture</span><h3>Phone</h3>
+    <ul><li>Bluetooth serial terminal app receives each shoe's readings</li><li>Saved as a .txt / .csv log, one file per foot</li></ul>
+    <div style="margin-top:14px;background:#0f172a;color:#5eead4;border-radius:12px;padding:10px 12px;font:12.5px Consolas,monospace;line-height:1.5">
+      ===== SMART SHOE =====<br>Shoe Temp: 22.30 C<br>Humidity: 63.66 %<br>Skin/Object: 21.51 C<br>FSR 1: 812<br>FSR 2: 1294<br>Steps Estimate: 4<br>----------------
+    </div>
+  </div></div>
+
+  <div class="col c3"><div class="card" style="height:430px;background:#f8fafc">
+    <span class="tag">3 · Frontend (Vercel)</span><h3>SmartSole web app</h3>
+    <p style="margin-bottom:6px">Next.js 16 · React 19 · Tailwind CSS</p>
+    <ul><li><b>Dashboard</b>: patient profile, upload left + right logs, choose activity &amp; models, see results</li>
+      <li><b>/admin</b>: add labelled data, train &amp; compare models, model versions, prediction log</li>
+      <li>Files are <b>gzip-compressed in the browser</b> (≈10× smaller)</li>
+      <li><b>/api</b> routes forward requests securely to the ML service</li></ul>
+  </div></div>
+
+  <div class="col c4"><div class="card dark" style="height:430px">
+    <span class="tag">4 · Backend (Render)</span><h3 style="color:#fff">ML service</h3>
+    <p style="color:#94a3b8;margin-bottom:6px">Python · FastAPI · scikit-learn</p>
+    <ul><li>Robust log parser + sensor-error filtering</li><li>Activity detection (sitting / standing / walking)</li><li>Feature engineering</li>
+      <li><b style="color:#fff">4 analysis models</b>: KMeans, Isolation Forest, risk classifier, AI analysis</li><li>Clinical alerts (ΔT, humidity, no load)</li><li>SQLite: sessions, model registry, prediction log</li></ul>
+  </div></div>
+
+  <div class="col c5"><div class="card indigo" style="height:430px">
+    <span class="tag">5 · AI</span><h3 style="font-size:19px">OpenRouter</h3>
+    <p>10 large language models, best first</p>
+    <p style="margin-top:8px">3 API keys with automatic switching</p>
+  </div></div>
+
+  <svg class="arrows" viewBox="0 0 1600 900"><defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14 z" fill="#0d9488"/></marker></defs>
+    <g stroke="#0d9488" stroke-width="4" fill="none" marker-end="url(#a)">
+      <line x1="318" y1="385" x2="364" y2="385"/><line x1="628" y1="385" x2="674" y2="385"/>
+      <line x1="1008" y1="385" x2="1054" y2="385"/><line x1="1348" y1="385" x2="1394" y2="385"/></g>
+    <g font-size="12" font-weight="700" fill="#0f766e" text-anchor="middle">
+      <text x="341" y="370">BT</text><text x="651" y="370">upload</text><text x="1031" y="370">HTTPS</text><text x="1371" y="370">API</text></g>
+  </svg>
+
+  <div class="bottom" style="left:56px;width:700px"><div class="card amber" style="height:140px">
+    <span class="tag">Deployment</span>
+    <p><b>GitHub</b> repository → automatic deploy of the website to <b>Vercel</b> and the ML service to <b>Render</b> (Docker, free plan). <b>cron-job.org</b> pings <code>/health</code> every 10 minutes so the free server never sleeps.</p>
+  </div></div>
+  <div class="bottom" style="left:796px;width:748px"><div class="card rose" style="height:140px">
+    <span class="tag">Results shown to the clinician</span>
+    <p>Sensor-pattern verdict (typical / borderline / unusual) · KMeans group · anomaly index · ulcer risk per foot · AI assessment with findings &amp; recommendations · force by zone · temperature, humidity, steps · alerts and data-quality warnings</p>
+  </div></div>
+  <div class="footer"><span>SmartSole · Made in PEC</span><span>Screening aid, not a diagnosis</span></div>
+</div></body></html>

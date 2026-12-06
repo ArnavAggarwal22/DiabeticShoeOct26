@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .m { position: absolute; top: 165px; width: 360px; height: 560px; }
+  .row { display: flex; gap: 8px; font-size: 14.5px; margin-top: 7px; line-height: 1.4; color: #334155; }
+  .row b { min-width: 74px; color: #0f172a; }
+  .card.dark .row { color: #cbd5e1; } .card.dark .row b { color: #fff; }
+  .big { font-size: 46px; margin-bottom: 4px; }
+</style></head><body><div class="slide">
+  <h1>Four ways to analyse a session: <span class="accent">choose one or more</span></h1>
+  <p class="sub">Selected on the upload screen; each result is shown separately on the dashboard. Verified: each model gives the same answer alone or combined.</p>
+
+  <div class="m" style="left:56px"><div class="card teal" style="height:100%">
+    <div class="big">🧩</div><span class="tag">Unsupervised · Colab-trained</span><h3>KMeans clustering</h3>
+    <div class="row"><b>Question</b><span>Which sensor-pattern group does this session resemble?</span></div>
+    <div class="row"><b>Input</b><span>41 session statistics of both feet (force at heel, 1st &amp; 5th metatarsal, great toe; temperature)</span></div>
+    <div class="row"><b>Output</b><span>Group 0 or 1, with what distinguishes the groups</span></div>
+    <div class="row"><b>Trained</b><span>Google Colab on 169 Southampton sessions (StandardScaler + KMeans, k = 2)</span></div>
+  </div></div>
+
+  <div class="m" style="left:436px"><div class="card blue" style="height:100%">
+    <div class="big">🔍</div><span class="tag">Anomaly detection · Colab-trained</span><h3>Isolation Forest</h3>
+    <div class="row"><b>Question</b><span>Does this session look like the training sessions, or unusual?</span></div>
+    <div class="row"><b>Input</b><span>The same 41 statistics</span></div>
+    <div class="row"><b>Output</b><span>Typical / borderline / unusual + anomaly index 0–100 (limit 50) + features that stand out</span></div>
+    <div class="row"><b>Trained</b><span>Google Colab, 100 trees, same 169 sessions</span></div>
+  </div></div>
+
+  <div class="m" style="left:816px"><div class="card amber" style="height:100%">
+    <div class="big">📊</div><span class="tag">Supervised · trained in /admin</span><h3>Ulcer risk classifier</h3>
+    <div class="row"><b>Question</b><span>What is this foot's ulcer risk?</span></div>
+    <div class="row"><b>Input</b><span>~80 features per foot: pressures (kPa), gait, temperature, humidity, left/right asymmetry, clinical history</span></div>
+    <div class="row"><b>Output</b><span>Low / moderate / high per foot, probabilities and risk drivers</span></div>
+    <div class="row"><b>Trained</b><span>Gradient boosting, random forest and logistic regression compared with patient-grouped cross-validation; best one is kept</span></div>
+  </div></div>
+
+  <div class="m" style="left:1196px"><div class="card dark" style="height:100%">
+    <div class="big">🤖</div><span class="tag">Generative AI · OpenRouter</span><h3 style="color:#fff">AI analysis</h3>
+    <div class="row"><b>Question</b><span>What does an expert-style review of this data conclude?</span></div>
+    <div class="row"><b>Input</b><span>De-identified session summary + fixed clinical prompt (IWGDF guidance)</span></div>
+    <div class="row"><b>Output</b><span>Overall &amp; per-foot risk, IWGDF category, findings citing the numbers, recommendations</span></div>
+    <div class="row"><b>Models</b><span>10 LLMs best-first (Claude Fable 5.2, Gemini 4 Neon, GPT-6.2 Astra, …), 3 API keys, automatic fallback</span></div>
+  </div></div>
+
+  <div class="abs" style="left:56px;top:748px;right:56px;display:flex;gap:16px">
+    <div class="card rose" style="flex:1;padding:12px 18px"><p><b>Always on: rule-based clinical alerts</b> (not ML): left/right skin-temperature difference &gt; 2.2 °C, humidity &gt; 75 % for most of the session, no foot load recorded.</p></div>
+    <div class="card" style="flex:1;padding:12px 18px"><p><b>Activity-aware:</b> sitting / standing / walking is selected per session and checked against the data; per-activity versions of the Colab model can be added without code changes.</p></div>
+  </div>
+  <div class="footer"><span>SmartSole · analysis models</span><span>Screening aid, not a diagnosis</span></div>
+</div></body></html>

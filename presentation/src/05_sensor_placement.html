@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .lbl { font-size: 15px; font-weight: 700; fill: #0f172a; }
+  .small { font-size: 13px; fill: #475569; }
+</style></head><body><div class="slide">
+  <h1>Sensor placement: <span class="accent">instrumented insoles</span></h1>
+  <p class="sub">Schematic of the sensor positions used by the software (not a photograph). Insert your insole photograph alongside it.</p>
+
+  <svg class="abs" style="left:40px;top:150px" width="1000" height="680" viewBox="0 0 1000 680">
+    <defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#14b8a6"/><stop offset="100%" stop-color="#14b8a6" stop-opacity="0.35"/></radialGradient></defs>
+    <!-- left insole (mirrored) -->
+    <g transform="translate(120,40) scale(2.2)">
+      <g transform="translate(100,0) scale(-1,1)">
+        <path d="M30,10 C10,30 0,70 10,110 C15,140 20,180 20,200 C20,220 35,235 50,235 C65,235 80,220 80,200 C80,180 85,140 90,110 C100,70 90,30 70,10 C60,0 40,0 30,10 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+        <circle cx="35" cy="40" r="11" fill="url(#g)"/><circle cx="35" cy="88" r="10" fill="url(#g)"/><circle cx="68" cy="96" r="9" fill="url(#g)"/><circle cx="50" cy="200" r="13" fill="url(#g)"/>
+      </g>
+    </g>
+    <g font-weight="800" font-size="20" fill="#fff" text-anchor="middle">
+      <text x="263" y="135">1</text><text x="263" y="241">2</text><text x="190" y="259">4</text><text x="230" y="488">3</text></g>
+    <text x="230" y="590" text-anchor="middle" class="lbl" style="font-size:20px">LEFT shoe</text>
+    <text x="230" y="614" text-anchor="middle" class="small">4 FSR pressure sensors only</text>
+
+    <!-- right insole -->
+    <g transform="translate(560,40) scale(2.2)">
+      <path d="M30,10 C10,30 0,70 10,110 C15,140 20,180 20,200 C20,220 35,235 50,235 C65,235 80,220 80,200 C80,180 85,140 90,110 C100,70 90,30 70,10 C60,0 40,0 30,10 Z" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+      <circle cx="35" cy="40" r="11" fill="url(#g)"/><circle cx="35" cy="88" r="10" fill="url(#g)"/><circle cx="68" cy="96" r="9" fill="url(#g)"/><circle cx="50" cy="200" r="13" fill="url(#g)"/>
+      <rect x="40" y="130" width="22" height="22" rx="5" fill="#f59e0b" opacity="0.9"/>
+    </g>
+    <g font-weight="800" font-size="20" fill="#fff" text-anchor="middle">
+      <text x="637" y="135">1</text><text x="637" y="241">2</text><text x="710" y="259">4</text><text x="670" y="488">3</text></g>
+    <text x="670" y="391" text-anchor="middle" font-size="17">🌡</text>
+    <text x="670" y="590" text-anchor="middle" class="lbl" style="font-size:20px">RIGHT shoe</text>
+    <text x="670" y="614" text-anchor="middle" class="small">4 FSRs + temperature, humidity, IR skin temp, motion</text>
+  </svg>
+
+  <div class="abs" style="left:1040px;top:165px;width:504px">
+    <div class="card teal"><span class="tag">FSR pressure sensors (both shoes)</span>
+      <ul><li><b>FSR 1</b>: great toe (hallux)</li><li><b>FSR 2</b>: 1st metatarsal head</li><li><b>FSR 3</b>: heel (calcaneus)</li><li><b>FSR 4</b>: midfoot / 5th metatarsal head</li></ul>
+      <p style="margin-top:6px">Raw 12-bit values (0–4095); converted to force with a calibration factor. Mapping is configurable (<code>FSR_ZONES</code>).</p></div>
+    <div class="card amber" style="margin-top:16px"><span class="tag" style="color:#b45309">Right shoe module 🌡</span>
+      <ul><li>IR sensor: skin/object &amp; ambient temperature</li><li>In-shoe temperature &amp; humidity</li><li>Accelerometer &amp; gyroscope, acceleration, step estimate</li></ul></div>
+    <div class="card" style="margin-top:16px"><span class="tag">Why these sites</span>
+      <p>Diabetic plantar ulcers occur mostly under the metatarsal heads, great toe and heel; temperature and humidity reveal inflammation and skin maceration.</p></div>
+  </div>
+  <div class="footer"><span>SmartSole · schematic (positions as used by the software; replace with your exact layout if different)</span><span>Not a photograph</span></div>
+</div></body></html>

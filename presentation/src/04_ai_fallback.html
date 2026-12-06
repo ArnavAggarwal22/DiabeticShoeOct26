@@ -1,0 +1,47 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .list { counter-reset: n; list-style: none; padding: 0; }
+  .list li { counter-increment: n; display: flex; align-items: center; gap: 10px; font-size: 16px; padding: 6px 0; border-bottom: 1px solid #e2e8f0; font-weight: 600; color: #1e293b; }
+  .list li::before { content: counter(n); width: 28px; height: 28px; border-radius: 9px; background: #4f46e5; color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .list li span { font-weight: 500; color: #64748b; font-size: 13.5px; margin-left: auto; }
+  .flow { position: absolute; left: 640px; top: 165px; width: 904px; }
+  .node { background: #f1f5f9; border: 2px solid #e2e8f0; border-radius: 16px; padding: 12px 16px; font-size: 16px; font-weight: 600; text-align: center; }
+  .dec { background: #fffbeb; border-color: #fde68a; }
+  .ok { background: #f0fdfa; border-color: #5eead4; }
+  .bad { background: #fff1f2; border-color: #fecdd3; }
+</style></head><body><div class="slide">
+  <h1>AI analysis: <span class="accent">automatic model &amp; key fallback</span></h1>
+  <p class="sub">If a model fails, the next best one is tried; if an API key runs out of credit, the next key takes over</p>
+
+  <div class="abs" style="left:56px;top:165px;width:540px"><div class="card indigo" style="height:492px">
+    <span class="tag" style="color:#4f46e5">Models, best first (Dec 2026 leaderboards)</span>
+    <ol class="list" style="margin-top:6px">
+      <li>anthropic/claude-fable-5.2<span>#1 reasoning</span></li><li>google/gemini-4-neon<span>#1–2 reasoning</span></li>
+      <li>openai/gpt-6.2-astra<span>#3 reasoning</span></li><li>google/gemini-4-carbon</li><li>anthropic/claude-opus-5.5</li>
+      <li>anthropic/claude-sonnet-5.5</li><li>x-ai/grok-4.7<span>other provider</span></li><li>qwen/qwen4-max<span>other provider</span></li>
+      <li>moonshotai/kimi-k3.1-pro<span>other provider</span></li><li>z-ai/glm-5.4<span>other provider</span></li>
+    </ol>
+  </div></div>
+
+  <div class="flow">
+    <div class="node">Session summary (no names / IDs) + fixed clinical prompt → strict JSON answer</div>
+    <div style="display:flex;gap:18px;margin-top:22px">
+      <div class="node dec" style="flex:1">Try <b>model N</b> with the <b>current key</b></div>
+    </div>
+    <div style="display:flex;gap:18px;margin-top:22px">
+      <div class="node ok" style="flex:1">✅ Valid answer<br><span style="font-weight:500;font-size:14px">Show result: model used, key number, all attempts</span></div>
+      <div class="node bad" style="flex:1">🔑 Key problem<br><span style="font-weight:500;font-size:14px">HTTP 401 / 402 / 403 (invalid, out of credit, over limit)<br>→ <b>same model, next key</b> (1 → 2 → 3); later requests keep the working key</span></div>
+      <div class="node bad" style="flex:1">⚠️ Model problem<br><span style="font-weight:500;font-size:14px">Error, timeout, or answer not in the required format<br>→ <b>next model</b></span></div>
+    </div>
+    <div class="node" style="margin-top:22px;text-align:left;font-weight:500;font-size:15px;line-height:1.55">
+      <b>Smart extras:</b> a model that just failed on every key is skipped for 10 minutes · key 1 is re-checked after an hour (credit may have been added) · temperature 0 for repeatable answers · 150 s time budget · if all fail, the other three models still give their results.
+    </div>
+    <div class="node ok" style="margin-top:22px;text-align:left;font-weight:500;font-size:15px;line-height:1.55">
+      <b>Verified live:</b> all 12 numbers quoted by the AI matched the data exactly; IWGDF risk categories applied correctly; key 1 → 2 → 3 switching observed in production.
+    </div>
+  </div>
+  <svg class="arrows" viewBox="0 0 1600 900"><defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14 z" fill="#4f46e5"/></marker></defs>
+    <g stroke="#4f46e5" stroke-width="3.5" fill="none" marker-end="url(#a)"><line x1="1092" y1="214" x2="1092" y2="232"/>
+      <line x1="1000" y1="282" x2="790" y2="306"/><line x1="1092" y1="282" x2="1092" y2="306"/><line x1="1184" y1="282" x2="1394" y2="306"/></g></svg>
+  <div class="footer"><span>SmartSole · AI analysis via OpenRouter</span><span>AI output is generated text: verify against the measurements</span></div>
+</div></body></html>

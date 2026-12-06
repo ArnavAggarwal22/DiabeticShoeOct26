@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style> .b { position: absolute; } </style></head><body><div class="slide">
+  <h1>Embedded electronics: <span class="accent">block diagram</span></h1>
+  <p class="sub">Signal path inside each shoe (component types inferred from the logged data; add your exact part numbers and a wiring / enclosure photo)</p>
+
+  <div class="b" style="left:56px;top:170px;width:380px">
+    <div class="card teal"><span class="tag">Sensors · both shoes</span><h3>4 × FSR pressure sensors</h3><p>Voltage dividers into analog inputs → raw ADC 0–4095</p></div>
+    <div class="card amber" style="margin-top:18px"><span class="tag" style="color:#b45309">Sensors · right shoe</span>
+      <ul><li><b>IR thermometer</b>: skin/object + ambient °C</li><li><b>Temperature &amp; humidity sensor</b>: in-shoe climate</li><li><b>6-axis IMU</b>: AX/AY/AZ, GX/GY/GZ, acceleration, step estimate</li></ul></div>
+  </div>
+
+  <div class="b" style="left:560px;top:250px;width:420px"><div class="card dark" style="height:300px">
+    <span class="tag">Controller</span><h3 style="color:#fff">Microcontroller</h3>
+    <ul><li>12-bit ADC reads the 4 FSRs</li><li>Digital bus (e.g. I²C) for temperature / IMU sensors</li><li>Formats one text block every ~3 s:<br><code style="color:#5eead4">===== SMART SHOE =====</code></li><li>Battery powered, inside the shoe</li></ul>
+  </div></div>
+
+  <div class="b" style="left:1100px;top:170px;width:444px">
+    <div class="card blue"><span class="tag">Wireless</span><h3>Bluetooth serial</h3><p>Streams each text block to a paired phone</p></div>
+    <div class="card" style="margin-top:18px"><span class="tag">Phone</span><h3>Serial terminal app</h3><p>Timestamps every line and saves the session as .txt / .csv (one file per shoe)</p></div>
+    <div class="card indigo" style="margin-top:18px"><span class="tag" style="color:#4f46e5">Web app</span><h3>SmartSole dashboard</h3><p>Both files are uploaded for analysis</p></div>
+  </div>
+
+  <svg class="arrows" viewBox="0 0 1600 900"><defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14 z" fill="#0d9488"/></marker></defs>
+    <g stroke="#0d9488" stroke-width="4" fill="none" marker-end="url(#a)">
+      <path d="M436,230 C500,230 500,330 556,350"/><path d="M436,420 C500,420 500,420 556,420"/>
+      <path d="M980,400 C1040,400 1040,230 1096,230"/><line x1="1322" y1="290" x2="1322" y2="312"/><line x1="1322" y1="436" x2="1322" y2="458"/></g></svg>
+
+  <div class="abs" style="left:56px;top:690px;right:56px"><div class="card rose" style="padding:14px 20px">
+    <p><b>Example of one logged reading (right shoe):</b> Shoe Temp 22.30 °C · Humidity 63.66 % · Skin/Object 21.51 °C · IR Ambient 21.47 °C · FSR 1–4: raw ADC · AX −0.15 AY −0.58 AZ −0.89 · Acceleration 1.07 g · Steps 4</p>
+  </div></div>
+  <div class="footer"><span>SmartSole · electronics overview (schematic, not a photograph)</span><span>Replace generic component names with your exact parts</span></div>
+</div></body></html>

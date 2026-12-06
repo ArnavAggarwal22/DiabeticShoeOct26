@@ -1,0 +1,31 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<style>
+  .s { position: absolute; top: 160px; width: 350px; height: 300px; }
+  .t { position: absolute; top: 500px; width: 360px; height: 260px; }
+</style></head><body><div class="slide">
+  <h1>Frontend: <span class="accent">user journey</span> &amp; technology</h1>
+  <p class="sub">What the clinician sees, step by step, and what it runs on</p>
+
+  <div class="s" style="left:56px"><div class="card teal" style="height:100%"><span class="tag">Screen 1</span><h3>Landing</h3>
+    <ul><li>Project overview</li><li>"Initiate Assessment"</li><li>Link to /admin</li></ul></div></div>
+  <div class="s" style="left:430px"><div class="card blue" style="height:100%"><span class="tag">Screen 2</span><h3>Profile &amp; upload</h3>
+    <ul><li>Age, sex, weight, optional clinical history</li><li>Left + right log upload with instant file checks</li><li>Activity: sitting / standing / walking</li><li>Models to run (choose 1–4)</li><li>Demo recordings</li></ul></div></div>
+  <div class="s" style="left:804px"><div class="card amber" style="height:100%"><span class="tag" style="color:#b45309">Screen 3</span><h3>Processing</h3>
+    <ul><li>Files compressed &amp; sent</li><li>Progress messages per stage</li><li>Clear errors (which file, why)</li></ul></div></div>
+  <div class="s" style="left:1178px;width:366px"><div class="card rose" style="height:100%"><span class="tag" style="color:#be123c">Screen 4</span><h3>Dashboard</h3>
+    <ul><li>Headline verdict + models used + activity</li><li>Anomaly gauge, KMeans group, what stands out</li><li>Ulcer risk per foot, AI assessment</li><li>Foot heat maps, force by zone, temperature, humidity, steps</li><li>Alerts, warnings, print report</li></ul></div></div>
+
+  <svg class="arrows" viewBox="0 0 1600 900"><defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" refX="13" refY="7" orient="auto"><path d="M0,0 L14,7 L0,14 z" fill="#0d9488"/></marker></defs>
+    <g stroke="#0d9488" stroke-width="4" fill="none" marker-end="url(#a)"><line x1="408" y1="310" x2="426" y2="310"/><line x1="782" y1="310" x2="800" y2="310"/><line x1="1156" y1="310" x2="1174" y2="310"/></g></svg>
+
+  <div class="t" style="left:56px"><div class="card" style="height:100%"><span class="tag">/admin (token-protected)</span><h3>Data &amp; model control room</h3>
+    <ul><li>Add labelled sessions (single or bulk)</li><li>Dataset table, export to CSV</li><li>Train &amp; compare models, version history</li><li>Prediction log → label real outcomes</li><li>Data guide &amp; example logs</li></ul></div></div>
+  <div class="t" style="left:440px"><div class="card dark" style="height:100%"><span class="tag">Frontend stack</span><h3 style="color:#fff">Vercel</h3>
+    <div><span class="pill teal">Next.js 16</span><span class="pill teal">React 19</span><span class="pill teal">Tailwind CSS 4</span><span class="pill">gzip upload</span><span class="pill">API proxy</span></div>
+    <p style="color:#cbd5e1;margin-top:10px">Glassmorphic, responsive UI; works on phone and desktop</p></div></div>
+  <div class="t" style="left:824px"><div class="card dark" style="height:100%"><span class="tag">Backend stack</span><h3 style="color:#fff">Render (Docker)</h3>
+    <div><span class="pill teal">Python 3.12</span><span class="pill teal">FastAPI</span><span class="pill teal">scikit-learn 1.9</span><span class="pill">pandas</span><span class="pill">NumPy</span><span class="pill">SQLite</span><span class="pill">OpenRouter</span></div></div></div>
+  <div class="t" style="left:1208px;width:336px"><div class="card amber" style="height:100%"><span class="tag" style="color:#b45309">Quality</span><h3>Tested &amp; deployed</h3>
+    <ul><li>58 automated tests (pytest)</li><li>ESLint, production build checks</li><li>GitHub → auto-deploy</li><li>Keep-alive ping every 10 min</li></ul></div></div>
+  <div class="footer"><span>SmartSole · web app</span><span>diabetic-shoe-oct26.vercel.app</span></div>
+</div></body></html>

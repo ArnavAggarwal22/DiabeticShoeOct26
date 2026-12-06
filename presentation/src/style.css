@@ -1,0 +1,25 @@
+/* Shared style for the SmartSole presentation diagrams (rendered to 1600x900 PNG). */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1600px; height: 900px; background: #ffffff; font-family: "Segoe UI", Inter, Arial, sans-serif; color: #0f172a; }
+.slide { position: relative; width: 1600px; height: 900px; padding: 48px 56px; overflow: hidden; }
+h1 { font-size: 40px; font-weight: 800; letter-spacing: -0.5px; color: #0f172a; }
+h1 .accent { color: #0d9488; }
+.sub { font-size: 19px; color: #475569; margin-top: 6px; font-weight: 500; }
+.card { background: #f1f5f9; border: 2px solid #e2e8f0; border-radius: 22px; padding: 18px 20px; }
+.card.teal { background: #f0fdfa; border-color: #99f6e4; }
+.card.blue { background: #eff6ff; border-color: #bfdbfe; }
+.card.amber { background: #fffbeb; border-color: #fde68a; }
+.card.indigo { background: #eef2ff; border-color: #c7d2fe; }
+.card.rose { background: #fff1f2; border-color: #fecdd3; }
+.card.dark { background: #0f172a; border-color: #0f172a; color: #e2e8f0; }
+.card h3 { font-size: 21px; font-weight: 800; margin-bottom: 6px; }
+.card .tag { display: inline-block; font-size: 12px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; color: #0d9488; margin-bottom: 6px; }
+.card.dark .tag { color: #5eead4; }
+.card ul { padding-left: 18px; font-size: 15.5px; line-height: 1.45; color: #334155; }
+.card.dark ul { color: #cbd5e1; }
+.card p { font-size: 15.5px; line-height: 1.45; color: #334155; }
+.pill { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; background: #ffffff; border: 1.5px solid #cbd5e1; color: #334155; margin: 2px 3px 2px 0; }
+.pill.teal { background: #0d9488; border-color: #0d9488; color: #fff; }
+.footer { position: absolute; left: 56px; right: 56px; bottom: 26px; font-size: 13px; color: #94a3b8; display: flex; justify-content: space-between; }
+svg.arrows { position: absolute; inset: 0; pointer-events: none; }
+.abs { position: absolute; }
