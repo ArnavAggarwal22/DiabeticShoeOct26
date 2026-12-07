@@ -58,7 +58,7 @@ Save the phone terminal output (Serial Bluetooth Terminal) as `.txt` or `.csv`, 
 Dummy left/right recordings in this format are in [`samples/`](samples/). The parser (`ml/app/parsing.py`) reads every `Label: value` pair, so any subset of sensors works. It
 handles quoted CSV cells, the time in its own column, missing timestamps or headers, BOM and CRLF, decimal
 commas, midnight rollover and step-counter resets. Sensor errors are ignored with a warning: a temperature outside
--10 to 60 °C (a disconnected probe reads -127), humidity outside 0-100 %, and FSR values outside 0-4095.
+-10 to 60 °C (a disconnected probe reads -127), humidity outside 0-100 %, and FSR values outside 0-65535 (`ADC_MAX`; the shoes report values up to ~16000).
 The older `Time,P1_Toe,P2_Met,P3_Heel,P4_Mid,Temp,Hum` table still works. Uploads are gzip-compressed
 in the browser (about 10x smaller), so long recordings stay under Vercel's 4.5 MB request limit.
 

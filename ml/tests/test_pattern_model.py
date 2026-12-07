@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app import pattern_model  # noqa: E402
+from app import config, pattern_model  # noqa: E402
 from app.parsing import SensorParseError, parse_sensor_csv  # noqa: E402
 from app.safe_pickle import UnsafeModelError, safe_load  # noqa: E402
 from app.synthetic import demo_session  # noqa: E402
@@ -228,8 +228,16 @@ def test_corrupted_adc_values_are_ignored():
     text = _sample("left_walking_normal.txt").replace("FSR 2: ", "FSR 2: 9", 1)  # e.g. "FSR 2: 921" -> "FSR 2: 9921"...
     text = __import__("re").sub(r"FSR 3: (\d+)", lambda m: "FSR 3: 25412541" if m.start() < 400 else m.group(0), text)
     log = parse_sensor_csv(text)
-    assert log.df[["toe", "met", "heel", "mid"]].max().max() <= 4095
-    assert any("outside 0-4095" in w for w in log.quality["warnings"])
+    assert log.df[["toe", "met", "heel", "mid"]].max().max() <= config.ADC_MAX
+    assert any(f"outside 0-{config.ADC_MAX}" in w for w in log.quality["warnings"])
+
+
+def test_board_values_above_4095_are_kept():
+    # Real recordings reach ~16000 (steps of 16); these must not be thrown away as corrupted.
+    text = _sample("left_walking_normal.txt").replace("FSR 3: 2541", "FSR 3: 16144", 1)
+    log = parse_sensor_csv(text)
+    assert log.df["heel"].max() == 16144
+    assert not any("outside 0-" in w for w in log.quality["warnings"])
 
 
 def test_midnight_rollover_keeps_the_real_duration():

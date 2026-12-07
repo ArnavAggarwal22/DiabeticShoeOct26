@@ -42,7 +42,8 @@ recordings from SmartSole instrumented insoles and give a cautious, evidence-bas
 
 ## The device
 - Each insole has 4 force-sensitive resistors (FSR): great toe, 1st metatarsal head, heel, and midfoot / \
-5th metatarsal head. Values are RAW 12-bit ADC readings (0-4095): higher means more load. They are NOT \
+5th metatarsal head. Values are RAW ADC readings (the board reports up to ~16000; 0 = no load): higher \
+means more load. They are NOT \
 calibrated to kPa or newtons, so compare zones, feet and time rather than judging absolute values.
 - The right shoe also measures skin temperature (IR sensor), in-shoe temperature, humidity, motion and \
 steps. The left shoe usually has FSR only, so a left/right temperature difference is often unavailable.
@@ -187,7 +188,7 @@ def build_payload(meta: dict, left: ParsedLog, right: ParsedLog, activity: dict)
             "skin_temperature_difference_c": _num(abs(lt - rt), 2) if lt is not None and rt is not None else None,
             "fsr_asymmetry_pct_left_minus_right": asym,
         },
-        "units": {"fsr": "raw 12-bit ADC (0-4095), not calibrated", "temperature": "deg C", "humidity": "% RH"},
+        "units": {"fsr": "raw ADC (board range up to ~16000), not calibrated", "temperature": "deg C", "humidity": "% RH"},
     }
 
 

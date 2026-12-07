@@ -74,7 +74,8 @@ def detect(left: ParsedLog, right: ParsedLog) -> dict:
         reason = "no load recorded at all (shoe may not have been worn)"
     else:
         act, conf = "sitting", "medium"
-        reason = f"feet mostly unloaded ({loaded * 100:.0f}% of readings loaded)"
+        reason = (f"light, steady load on the feet (below the usual standing load, {loaded * 100:.0f}% of readings loaded)"
+                  if loaded >= 0.6 else f"feet mostly unloaded ({loaded * 100:.0f}% of readings loaded)")
     if steps_per_min is not None and act != "walking" and steps_per_min < 5:
         reason += f", {steps_per_min:.0f} steps per minute"
     return {"activity": act, "confidence": conf, "reason": reason,

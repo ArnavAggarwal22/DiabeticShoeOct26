@@ -28,8 +28,10 @@ PRESSURE_SCALE = float(os.getenv("PRESSURE_SCALE", "100"))
 # Physical position of FSR 1..4 on the insole (current firmware prints them as "FSR 1: <adc>").
 FSR_ZONES = [z.strip() for z in os.getenv("FSR_ZONES", "toe,met,heel,mid").split(",") if z.strip()]
 
-# Highest valid raw FSR value (12-bit ADC on the ESP32). Larger values are treated as corrupted.
-ADC_MAX = int(os.getenv("ADC_MAX", "4095"))
+# Highest valid raw FSR value; larger values are treated as corrupted. Real recordings from the
+# shoes (Dec 2026) reach ~16000 in steps of 16, so the board is not a plain 12-bit (0-4095) ADC.
+# 65535 accepts the full 16-bit range until the exact ADC setup is confirmed (set ADC_MAX to override).
+ADC_MAX = int(os.getenv("ADC_MAX", "65535"))
 
 # Used when the CSV has no parsable time column.
 DEFAULT_SAMPLING_HZ = float(os.getenv("DEFAULT_SAMPLING_HZ", "10"))
