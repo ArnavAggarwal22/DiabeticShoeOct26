@@ -297,3 +297,21 @@ def test_activity_selection_routing_warning_and_storage(client):
     assert any("You selected standing, but the recording looks like walking" in w for w in wrong["warnings"])
     assert client.post("/predict", json={**base, "activity": "jogging"}).status_code == 422
     assert client.get("/admin/predictions", headers=H).json()[0]["result"]["activity"] == "standing"
+
+
+def test_risk_inputs_outside_the_training_range_are_clipped_and_reported():
+    import pandas as pd
+    from app.inference import OOD_SIGMA, _clip_to_training
+    ref = {"mean": {"a": 10.0, "b": 0.0, "c": 5.0}, "std": {"a": 2.0, "b": 1.0, "c": 0.0}}
+    x = pd.DataFrame([{"a": 1000.0, "b": -0.5, "c": 99.0}])
+    clipped, outside = _clip_to_training(x, ref)
+    assert outside == ["a"]                                   # b is in range; c has no spread to judge by
+    assert clipped.iloc[0]["a"] == 10.0 + OOD_SIGMA * 2.0 and clipped.iloc[0]["b"] == -0.5
+    assert x.iloc[0]["a"] == 1000.0                           # the caller's row is not modified
+
+
+def test_predict_reports_how_many_risk_inputs_were_out_of_range(client):
+    d = demo_session("healthy")
+    r = client.post("/predict", json={"meta": d["meta"], "left_csv": d["left_csv"], "right_csv": d["right_csv"]})
+    oor = r.json()["risk"]["left"]["outOfRange"]
+    assert set(oor) == {"count", "of", "features"} and oor["of"] > 0 and len(oor["features"]) <= 6

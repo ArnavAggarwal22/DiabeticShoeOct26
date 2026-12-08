@@ -12,4 +12,5 @@ terminal: one reading every ~3 s, about 3 minutes of walking. Use them to try th
 | `right_hot_humid.txt` | right | warm skin (34.5 °C), 82 % humidity, high heel load |
 | `right_walking_normal_export.csv` | right | same as `right_walking_normal.txt`, as a CSV export (quoted columns, CRLF) |
 
-FSR values are raw 12-bit ADC (0-4095). They are synthetic and not from a real patient.
+FSR values are raw ADC in the range of the shoe's 16-bit ADS1115 (0 to about 26400, in steps of 16 like the
+real board). They are synthetic and not from a real patient.

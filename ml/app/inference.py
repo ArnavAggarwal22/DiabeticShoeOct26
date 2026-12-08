@@ -19,7 +19,7 @@ from .schema import LABEL_SEVERITY, LABELS, ZONES
 _lock = threading.Lock()
 _cache: dict[str, dict] = {}
 
-ZONE_NAMES = {"toe": "toe (hallux)", "met": "metatarsal heads", "heel": "heel", "mid": "midfoot"}
+ZONE_NAMES = {"toe": "toe (hallux)", "met": "metatarsal heads", "heel": "heel", "mid": "5th metatarsal (outer forefoot)"}
 
 
 def feature_label(name: str) -> str:
@@ -149,15 +149,26 @@ def _proba_full(model, X: pd.DataFrame, classes: list[str]) -> np.ndarray:
     return out
 
 
-def _ood_score(x: pd.Series, ref: dict) -> int:
-    n = 0
-    for c, v in x.items():
-        sd, mu = ref["std"].get(c), ref["mean"].get(c)
-        if v is None or sd is None or mu is None or not sd or (isinstance(v, float) and math.isnan(v)):
+OOD_SIGMA = 4.0  # features further than this from the training mean are clipped and reported
+
+
+def _clip_to_training(x: pd.DataFrame, ref: dict) -> tuple[pd.DataFrame, list[str]]:
+    """Clip each feature to training mean +/- OOD_SIGMA standard deviations.
+
+    A linear model extrapolates arbitrarily far outside its training data (correlated features with
+    opposite-sign weights stop cancelling), so values the model never saw are held at the edge of the
+    training range. Returns the clipped row and the features that were out of range."""
+    x = x.copy()
+    out = []
+    for c in x.columns:
+        v, sd, mu = x.iat[0, x.columns.get_loc(c)], ref["std"].get(c), ref["mean"].get(c)
+        if not _isnum(v) or not sd or mu is None or c == "side_left":
             continue
-        if abs(v - mu) / sd > 6:
-            n += 1
-    return n
+        lo, hi = mu - OOD_SIGMA * sd, mu + OOD_SIGMA * sd
+        if v < lo or v > hi:
+            out.append(c)
+            x.iat[0, x.columns.get_loc(c)] = min(max(v, lo), hi)
+    return x, out
 
 
 def _stat(df: pd.DataFrame, col: str, fn, nd: int = 2):
@@ -208,12 +219,17 @@ def _risk_estimate(meta: dict, left, right, feats: dict) -> dict | None:
                      "isStarter": reg["data_source"] == "synthetic-bootstrap"}}
     for side in ("left", "right"):
         x = pd.DataFrame([feats[side]]).reindex(columns=art["features"]).astype(float)
+        x, outside = _clip_to_training(x, art["reference"])
         proba_c = _proba_full(model, x, classes)[0]
         proba = {c: 0.0 for c in LABELS} | {c: float(p) for c, p in zip(classes, proba_c)}
         score = float(_risk(proba_c[None, :], classes)[0])
         out[side] = {"riskLevel": max(proba, key=proba.get).upper(), "score": int(round(score)),
                      "probabilities": {k: round(v, 4) for k, v in proba.items()},
-                     "drivers": _drivers(model, x, classes, art["reference"], score)}
+                     "drivers": _drivers(model, x, classes, art["reference"], score),
+                     # Features outside the training range (clipped to its edge): the more there are,
+                     # the less this estimate can be relied on.
+                     "outOfRange": {"count": len(outside), "of": int(x.shape[1]),
+                                    "features": [feature_label(c) for c in outside[:6]]}}
     return out
 
 

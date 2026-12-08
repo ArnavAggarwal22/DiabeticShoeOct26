@@ -17,7 +17,7 @@
   "force_calibration": {
     "unit": "N",
     "adc": {
-      "scale": 0.0244,
+      "scale": 0.00379,
       "offset": 0.0
     },
     "kPa": {
@@ -33,5 +33,5 @@
   },
   "std_ddof": 1,
   "calibration_confirmed": false,
-  "notes": "force = raw * scale + offset per input unit. 'adc' applies to the current firmware (FSR RAW ADC, 0-4095); 0.0244 maps full scale to ~100 N and is a placeholder until the FSRs are calibrated with known weights. temperature.source: none | skin | shoe | temp | skin_minus_ambient. 'none' leaves the 5-9 temperature features at the training average (neutral) because the training temperature scale (~12-18) does not match skin degrees C. Set calibration_confirmed to true once both are verified. fsr_area_mm2 (active sensing area of one FSR; Interlink FSR 402 = 14.7 mm diameter ~ 170 mm2) converts force to pressure (kPa = N * 1000 / area) for the trainable risk classifier, which works in kPa. activity_models: optional per-activity model files (same dict layout as model_file, e.g. \"walking\": \"southampton_walking.joblib\" placed in ml/models). When a prediction's activity has a file here it is used; otherwise the general model_file runs."
+  "notes": "force = raw * scale + offset per input unit. 'adc' applies to the current firmware (FSR RAW ADC from the ADS1115 16-bit ADC at GAIN_ONE, +/-4.096 V; with the 3.3 V divider supply the maximum is ~26400 counts). 0.00379 maps that maximum to ~100 N and is a placeholder until the FSRs are calibrated with known weights (it was 0.0244, which assumed a 12-bit 0-4095 ADC and made every force ~6.4x too high). temperature.source: none | skin | shoe | temp | skin_minus_ambient. 'none' leaves the 5-9 temperature features at the training average (neutral) because the training temperature scale (~12-18) does not match skin degrees C. Set calibration_confirmed to true once both are verified. fsr_area_mm2 (active sensing area of one FSR; Interlink FSR 402 = 14.7 mm diameter ~ 170 mm2) converts force to pressure (kPa = N * 1000 / area) for the trainable risk classifier, which works in kPa. activity_models: optional per-activity model files (same dict layout as model_file, e.g. \"walking\": \"southampton_walking.joblib\" placed in ml/models). When a prediction's activity has a file here it is used; otherwise the general model_file runs."
 }

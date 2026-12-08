@@ -38,7 +38,7 @@ const formatDriver = (d) => {
   return `value ${d.value ?? "—"} · typical ${d.typical ?? "—"}`;
 };
 
-const ZONE_LABEL = { toe: "Toe", met: "Metatarsal", mid: "Midfoot", heel: "Heel" };
+const ZONE_LABEL = { toe: "Great toe", met: "1st metatarsal", mid: "5th metatarsal", heel: "Heel" };
 
 const CLINICAL_TOGGLES = [
   ["neuropathy", "Neuropathy (LOPS)"],
@@ -919,6 +919,17 @@ export default function Home() {
                           Trained on {result.risk.model.trainedOn} labelled feet from your own data.
                         </p>
                       )}
+                      {(() => {
+                        const n = Math.max(result.risk.left?.outOfRange?.count || 0, result.risk.right?.outOfRange?.count || 0);
+                        if (!n) return null;
+                        const names = [...new Set([...(result.risk.left?.outOfRange?.features || []), ...(result.risk.right?.outOfRange?.features || [])])].slice(0, 4);
+                        return (
+                          <p className="mt-2 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-xl px-3 py-2">
+                            Low reliability: {n} measurement{n > 1 ? "s are" : " is"} outside the range this model was trained on
+                            {names.length ? ` (${names.join(", ")}${n > names.length ? ", ..." : ""})` : ""}. They were held at the edge of that range, so treat this estimate with caution.
+                          </p>
+                        );
+                      })()}
                     </div>
                     <div className="flex gap-4 shrink-0">
                       {["left", "right"].map((side) => {

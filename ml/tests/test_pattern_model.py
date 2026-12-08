@@ -52,7 +52,8 @@ def make_log(block: str, n: int = 12, zero: bool = False) -> str:
     for k in range(n):
         sec = 22 * 3600 + 48 * 60 + 45 + 3 * k
         t = f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}.458"
-        v = (0, 0, 0, 0) if zero else (100 + 7 * k, 600 + 40 * k, 900 - 20 * k, 50 + k)
+        # FSR 1-4 = toe, mid (5th met), met (1st met), heel (config.FSR_ZONES default)
+        v = (0, 0, 0, 0) if zero else (100 + 7 * k, 50 + k, 600 + 40 * k, 900 - 20 * k)
         out.append(block.format(t=t, a=v[0], b=v[1], c=v[2], d=v[3], s=4 + 2 * k))
     return "".join(out)
 
@@ -234,9 +235,9 @@ def test_corrupted_adc_values_are_ignored():
 
 def test_board_values_above_4095_are_kept():
     # Real recordings reach ~16000 (steps of 16); these must not be thrown away as corrupted.
-    text = _sample("left_walking_normal.txt").replace("FSR 3: 2541", "FSR 3: 16144", 1)
+    text = _sample("left_walking_normal.txt").replace("FSR 4: 16352", "FSR 4: 26240", 1)  # FSR 4 = heel, near the ADS1115 maximum
     log = parse_sensor_csv(text)
-    assert log.df["heel"].max() == 16144
+    assert log.df["heel"].max() == 26240
     assert not any("outside 0-" in w for w in log.quality["warnings"])
 
 

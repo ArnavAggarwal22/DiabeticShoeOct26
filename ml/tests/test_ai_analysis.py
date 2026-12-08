@@ -87,6 +87,28 @@ def test_all_keys_exhausted_moves_to_next_model(fake, session):
     assert out["requestedModel"] == "m2" and calls[:3] == [("m1", 1), ("m1", 2), ("m1", 3)]
 
 
+def test_low_credit_retries_with_the_tokens_the_key_can_afford(fake, session, monkeypatch):
+    script, calls = fake
+    sent = []
+    low = err(402, "This request requires more credits, or fewer max_tokens. You requested up to 4000 tokens, "
+                   "but can only afford 2112.")
+    fake_call = ai_analysis._call
+
+    def _call(model, key, payload, settings, timeout, max_tokens=None):
+        sent.append(max_tokens)
+        if max_tokens is None and model == "m1":
+            calls.append((model, int(key[1:])))
+            return low
+        return fake_call(model, key, payload, settings, timeout, max_tokens)
+    monkeypatch.setattr(ai_analysis, "_call", _call)
+    out = ai_analysis.analyse(*session)
+    assert out["requestedModel"] == "m1" and out["keyNumber"] == 1 and sent == [None, 2062]
+    assert [a["status"] for a in out["attempts"]] == ["HTTP 402", "ok"]
+    # too little credit for a full answer -> no retry, next key as before
+    assert ai_analysis._affordable_tokens(402, "but can only afford 656.") is None
+    assert ai_analysis._affordable_tokens(500, "but can only afford 3000.") is None
+
+
 def test_model_errors_and_bad_answers_fall_through_to_the_next_model(fake, session):
     script, calls = fake
     script["m1"] = err(500, "provider error")

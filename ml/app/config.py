@@ -26,12 +26,18 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 PRESSURE_SCALE = float(os.getenv("PRESSURE_SCALE", "100"))
 
 # Physical position of FSR 1..4 on the insole (current firmware prints them as "FSR 1: <adc>").
-FSR_ZONES = [z.strip() for z in os.getenv("FSR_ZONES", "toe,met,heel,mid").split(",") if z.strip()]
+# From the labelled prototype insole: FSR1 great toe, FSR2 outer forefoot (5th metatarsal head,
+# "mid"), FSR3 inner forefoot on the big-toe side (1st metatarsal head, "met"), FSR4 heel.
+FSR_ZONES = [z.strip() for z in os.getenv("FSR_ZONES", "toe,mid,met,heel").split(",") if z.strip()]
 
 # Highest valid raw FSR value; larger values are treated as corrupted. Real recordings from the
 # shoes (Dec 2026) reach ~16000 in steps of 16, so the board is not a plain 12-bit (0-4095) ADC.
 # 65535 accepts the full 16-bit range until the exact ADC setup is confirmed (set ADC_MAX to override).
 ADC_MAX = int(os.getenv("ADC_MAX", "65535"))
+
+# Largest raw FSR value the board produces in practice: ADS1115 at GAIN_ONE (+/-4.096 V full scale,
+# 32767 counts) with the 3.3 V divider supply tops out at 3.3 / 4.096 * 32767 ~ 26400.
+ADC_FULL_SCALE = int(os.getenv("ADC_FULL_SCALE", "26400"))
 
 # Used when the CSV has no parsable time column.
 DEFAULT_SAMPLING_HZ = float(os.getenv("DEFAULT_SAMPLING_HZ", "10"))

@@ -790,7 +790,7 @@ function Guide({ schema, api }) {
         <ul className="text-xs text-slate-600 mt-3 space-y-1 list-disc pl-5">
           <li>Save the phone terminal output as .txt or .csv — one file per foot, same session. Quoted cells, time in its own column, missing timestamps and extra lines are all handled.</li>
           <li>Every <code>Label: value</code> pair is read; any subset of sensors works (the left shoe currently sends FSR only).</li>
-          <li>FSR 1–4 are read as toe, metatarsal, heel and midfoot (<code>FSR_ZONES</code> on the ML service to change).</li>
+          <li>FSR 1–4 are read as great toe, 5th metatarsal (outer forefoot), 1st metatarsal (inner forefoot) and heel (<code>FSR_ZONES</code> on the ML service to change).</li>
           <li>The older table format (<code>{schema.sensor_header}</code>, pressure × {schema.pressure_scale} = kPa) still works.</li>
         </ul>
       </Card>

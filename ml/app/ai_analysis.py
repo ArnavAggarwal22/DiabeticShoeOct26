@@ -35,14 +35,14 @@ log = logging.getLogger("smartsole")
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MODELS_PATH = Path(os.getenv("AI_MODELS_CONFIG", config.BASE_DIR / "models" / "ai_models.json"))
 KEY_RETRY_AFTER_S = int(os.getenv("AI_KEY_RETRY_AFTER_S", "3600"))
-ZONE_NAMES = {"toe": "great toe", "met": "1st metatarsal head", "heel": "heel", "mid": "midfoot / 5th metatarsal"}
+ZONE_NAMES = {"toe": "great toe", "met": "1st metatarsal head", "heel": "heel", "mid": "5th metatarsal head (outer forefoot)"}
 
 PROMPT = """You are a clinical decision-support assistant for diabetic foot ulcer (DFU) prevention. You analyse \
 recordings from SmartSole instrumented insoles and give a cautious, evidence-based assessment for a clinician.
 
 ## The device
-- Each insole has 4 force-sensitive resistors (FSR): great toe, 1st metatarsal head, heel, and midfoot / \
-5th metatarsal head. Values are RAW ADC readings (the board reports up to ~16000; 0 = no load): higher \
+- Each insole has 4 force-sensitive resistors (FSR): great toe, 5th metatarsal head (outer forefoot), \
+1st metatarsal head (inner forefoot), and heel. Values are RAW ADC readings from a 16-bit ADS1115 (about 0-26400 with the 3.3 V supply; 0 = no load; values below ~26000 are not saturated): higher \
 means more load. They are NOT \
 calibrated to kPa or newtons, so compare zones, feet and time rather than judging absolute values.
 - The right shoe also measures skin temperature (IR sensor), in-shoe temperature, humidity, motion and \
@@ -188,7 +188,7 @@ def build_payload(meta: dict, left: ParsedLog, right: ParsedLog, activity: dict)
             "skin_temperature_difference_c": _num(abs(lt - rt), 2) if lt is not None and rt is not None else None,
             "fsr_asymmetry_pct_left_minus_right": asym,
         },
-        "units": {"fsr": "raw ADC (board range up to ~16000), not calibrated", "temperature": "deg C", "humidity": "% RH"},
+        "units": {"fsr": "raw ADC (ADS1115, about 0-26400 at 3.3 V), not calibrated", "temperature": "deg C", "humidity": "% RH"},
     }
 
 
@@ -241,6 +241,20 @@ def _classify(status: int, body: str) -> str:
     if status == 429 and any(w in low for w in ("key", "credit", "quota", "limit exceeded", "insufficient")):
         return "key"
     return "model"
+
+
+MIN_AFFORDABLE_TOKENS = 1500  # below this the JSON answer is likely to be cut off
+
+
+def _affordable_tokens(status: int, body: str) -> int | None:
+    """OpenRouter's HTTP 402 'can only afford N' -> a max_tokens worth retrying with, else None."""
+    if status != 402:
+        return None
+    m = re.search(r"can only afford (\d+)", body)
+    if not m:
+        return None
+    n = int(m.group(1)) - 50  # small margin: the estimate is approximate
+    return n if n >= MIN_AFFORDABLE_TOKENS else None
 
 
 def _call(model: str, key: str, payload: dict, settings: dict, timeout: float, max_tokens: int | None = None) -> tuple[int, str]:
@@ -313,10 +327,17 @@ def analyse(meta: dict, left: ParsedLog, right: ParsedLog, activity: dict) -> di
             remaining = budget - (time.time() - started)
             if remaining < 5:
                 raise AIAnalysisError("AI analysis timed out before any model answered.", attempts)
+            timeout = min(float(settings.get("request_timeout_s", 60)), remaining)
             t0 = time.time()
             try:
-                status, text = _call(model, keys[ki], payload, settings,
-                                     min(float(settings.get("request_timeout_s", 60)), remaining))
+                status, text = _call(model, keys[ki], payload, settings, timeout)
+                afford = _affordable_tokens(status, text)
+                if afford:  # key is low on credit: one retry with the max_tokens it can still pay for
+                    attempts.append({"model": model, "key": ki + 1, "status": f"HTTP {status}",
+                                     "error": f"low credit, retrying with max_tokens={afford}",
+                                     "seconds": round(time.time() - t0, 1)})
+                    t0 = time.time()
+                    status, text = _call(model, keys[ki], payload, settings, timeout, max_tokens=afford)
             except (TimeoutError, OSError) as e:  # network error or timeout -> next model
                 attempts.append({"model": model, "key": ki + 1, "status": "timeout/network", "error": str(e)[:120],
                                  "seconds": round(time.time() - t0, 1)})

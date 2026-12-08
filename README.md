@@ -48,7 +48,7 @@ Save the phone terminal output (Serial Bluetooth Terminal) as `.txt` or `.csv`, 
 22:48:45.821 Skin/Object: 21.51 C
 22:48:45.821 IR Ambient: 21.47 C
 22:48:45.821 --- FSR RAW ADC ---
-22:48:45.821 FSR 1: 812                  <- FSR 1-4 = toe, metatarsal, heel, midfoot (FSR_ZONES)
+22:48:45.821 FSR 1: 812                  <- FSR 1-4 = great toe, 5th metatarsal, 1st metatarsal, heel (FSR_ZONES)
 22:48:45.986 --- MOTION ---
 22:48:45.986 AX: -0.15 AY: -0.58 AZ: -0.89
 22:48:45.986 Acceleration: 1.07 g
@@ -75,7 +75,8 @@ scikit-learn version reproduces the Colab-trained (1.6.1) model exactly.
 
 **Calibration (`ml/models/southampton_config.json`, or `SOUTHAMPTON_CONFIG` on Render as JSON):**
 - `force_sensors` maps the model's sites to shoe zones: Calc to heel, 1stMet to met, 5thMet to mid, GT to toe.
-- `force_calibration.adc.scale` converts raw FSR ADC to force. The default of 0.0244 N per ADC unit is a
+- `force_calibration.adc.scale` converts raw FSR ADC to force. The default of 0.00379 N per ADC unit (the
+  ADS1115 maximum of ~26400 counts at 3.3 V maps to ~100 N) is a
   **placeholder**. Calibrate each FSR with known weights and set the real factor.
 - `temperature.source` is `none` by default because the training temperatures (about 12-18) do not match
   skin degrees C. Use `skin`, `shoe` or `skin_minus_ambient` with a `scale` and `offset` once the training units are known.

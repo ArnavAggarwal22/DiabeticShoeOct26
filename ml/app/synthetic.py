@@ -235,7 +235,7 @@ def demo_session(scenario: str, seed: int = 7, n: int = 40) -> dict:
                 continue
             stats = {s: model["train_mean"][f"{side}_Force_{site}_{s}"] for s in ("Mean", "Std", "Max", "Range")}
             newtons = _training_like(rng, stats, n, pattern["boost"].get((side, site), 1.0))
-            fsr[k] = np.clip(np.round((newtons - cal.get("offset", 0.0)) / cal["scale"]), 0, 4095)
+            fsr[k] = np.clip(np.round((newtons - cal.get("offset", 0.0)) / cal["scale"]), 0, config.ADC_FULL_SCALE)
         extras = None
         if side == "R":
             walk = np.sin(np.linspace(0, 6 * np.pi, n))
